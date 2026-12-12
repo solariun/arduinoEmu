@@ -817,7 +817,8 @@ std::vector<VarGroup> Session::scopes(int frame, bool core) {
             for (int pass = 0; pass < 2; pass++)   // parameters first
                 for (size_t k = 0; k < vs.vars.size(); k++) {
                     const dwarf::Var &v = vs.vars[k];
-                    if (v.param != (pass == 0) || v.artificial || v.name.empty() || v.name.compare(0, 2, "__") == 0) continue;
+                    // compiler-made variables are hidden, except "this" (gdb shows it among the arguments)
+                    if (v.param != (pass == 0) || (v.artificial && v.name != "this") || v.name.empty() || v.name.compare(0, 2, "__") == 0) continue;
                     dwarf::Location L = V.locate(v, fn, pc, M);
                     VarItem it;
                     uint32_t n = V.size_of(v.type);
@@ -1227,6 +1228,13 @@ private:
                 return true;
             }
         }
+        // inside a member function, a member of the object: "_counter" is this->_counter (C++ name lookup)
+        if (id != "this" && id.find("::") == std::string::npos) {
+            std::string saved = error;
+            VarItem self;
+            if (lookup("this", self) && deref(self) && member_named(self, id)) { out = self; out.name = id; return true; }
+            error = saved;
+        }
         // statics of the functions in scope ("step", or "loop::step" from anywhere), then globals
         std::string owner, name = id;
         size_t cc = id.rfind("::");
@@ -1297,6 +1305,9 @@ private:
     bool member(VarItem &v) {
         std::string id;
         if (!ident(id)) { error = "expected a member name"; return false; }
+        return member_named(v, id);
+    }
+    bool member_named(VarItem &v, const std::string &id) {
         int st = v.type >= 0 ? V.strip(v.type) : -1;
         if (st < 0 || (V.types[st].kind != dwarf::K_STRUCT && V.types[st].kind != dwarf::K_UNION)) {
             error = "attempt to extract a component of a value that is not a structure";

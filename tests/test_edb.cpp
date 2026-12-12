@@ -122,6 +122,26 @@ static void session_inlined_function() {
     check(S.add_breakpoint("no_such_function", err) < 0 && has(err, "unknown location"), "inlined: an unknown name is still refused", err);
 }
 
+// inside a member function, a member name means this->member (C++ lookup), and "this" is among the arguments
+static void session_member_lookup() {
+    Session S(BOARD_NANO);
+    std::string err;
+    check(S.load("tests/member/member.elf", err), "member: load", err);
+    S.add_breakpoint("member.cpp:8", err);
+    StopInfo st;
+    run_to_stop(S, Session::RUN_CONTINUE, st);
+    check(var(S, "count") == "41", "member: count is this->count", var(S, "count"));
+    check(var(S, "this->count + 1") == "42", "member: this->count still works", var(S, "this->count + 1"));
+    check(S.assign("count", "7", 0, err) && var(S, "count") == "7", "member: assigning count writes this->count", err);
+    std::vector<VarGroup> g = S.scopes(0);
+    bool this_shown = false;
+    for (size_t i = 0; i < g.size(); i++)
+        for (size_t k = 0; k < g[i].vars.size(); k++) if (g[i].vars[k].name == "this" && g[i].vars[k].param) this_shown = true;
+    check(this_shown, "member: this is shown among the arguments");
+    VarItem v;
+    check(!S.evaluate("nosuch", 0, v, err) && has(err, "No symbol"), "member: an unknown name is still refused", err);
+}
+
 // an ISR with a stack frame (locals): the CFI already counts the frame, only the SREG push is missing
 static void session_isr_frame() {
     const char *opts[] = {"Og", "O0"};
@@ -562,6 +582,7 @@ int main() {
     session_due();
     session_nano();
     session_inlined_function();
+    session_member_lookup();
     session_isr_frame();
     dap_outer_frame();
     session_mega();
