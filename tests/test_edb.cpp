@@ -107,6 +107,21 @@ static void session_nano() {
           bt.size() > 2 ? bt[2].function : "");
 }
 
+// a function inlined everywhere (setup in an -Os sketch) has no symbol: break on its inlined code, as gdb does
+static void session_inlined_function() {
+    Session S(BOARD_NANO);
+    std::string err;
+    S.load("examples/demo/demo.elf", err);
+    int id = S.add_breakpoint("setup", err);
+    check(id > 0, "inlined: break setup resolves (no symbol, inlined into main)", err);
+    StopInfo st;
+    run_to_stop(S, Session::RUN_CONTINUE, st);
+    std::vector<StackFrame> bt = S.backtrace();
+    check(st.reason == StopReason::Breakpoint && !bt.empty() && bt[0].line == 9 && bt[0].file.find("demo.ino") != std::string::npos,
+          "inlined: it stops at setup's first line (demo.ino:9)", bt.empty() ? "" : strf("%s:%d", bt[0].file.c_str(), bt[0].line));
+    check(S.add_breakpoint("no_such_function", err) < 0 && has(err, "unknown location"), "inlined: an unknown name is still refused", err);
+}
+
 // an ISR with a stack frame (locals): the CFI already counts the frame, only the SREG push is missing
 static void session_isr_frame() {
     const char *opts[] = {"Og", "O0"};
@@ -546,6 +561,7 @@ int main() {
     session_zero();
     session_due();
     session_nano();
+    session_inlined_function();
     session_isr_frame();
     dap_outer_frame();
     session_mega();

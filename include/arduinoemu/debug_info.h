@@ -183,6 +183,17 @@ public:
         }
         const Symbol *s = find_in(funcs, spec);
         if (s) { addr = s->addr; return true; }
+        // no symbol: a function the compiler inlined everywhere (setup and loop in an -Os sketch). As gdb does, stop
+        // where its code starts; with several inlined copies, the first in flash
+        uint32_t best = UINT32_MAX;
+        for (size_t i = 0; i < vars.scopes.size(); i++) {
+            const dwarf::Scope &sc = vars.scopes[i];
+            if (sc.kind != dwarf::Scope::INLINED || sc.ranges.empty()) continue;
+            size_t paren = sc.name.find('(');
+            if (sc.name != spec && sc.name.substr(0, paren) != spec) continue;
+            for (size_t r = 0; r < sc.ranges.size(); r++) best = std::min(best, sc.ranges[r].first);
+        }
+        if (best != UINT32_MAX) { addr = best; return true; }
         err = "unknown location: " + spec;
         return false;
     }
