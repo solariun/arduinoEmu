@@ -8,10 +8,12 @@ CPU, memory, peripherals, a serial console and an oscilloscope / logic analyzer 
 are a **library** (`include/arduinoemu/`, `build/lib/libarduinoemu.a`): any C++11 program can create boards, load
 firmware, run them, drive pins and read serial output; the debugger is one user of that library (§8).
 
-**Status (2026-12-11).** Graphicx at 6a2fba9 (its latest main). Five boards on one `Machine` API, no globals.
+**Status (2026-12-12).** Graphicx at 6a2fba9 (its latest main). Five boards on one `Machine` API, no globals.
+The debugger core is the library's `Session`, used by the TUI and by `edb` (command line, VS Code through DAP,
+gdb through the remote protocol; §10).
 **Verified:** `make test` runs 33 core checks (Thumb / Thumb-2, `tests/test_thumb.cpp`), 11 malformed-input
-checks (`tests/test_hostile.cpp`), 139 emulator and UI checks (the 104 AVR checks unchanged, plus 35 for the Zero
-and the Due) and the API example, with 0 failures, on a clean `-Werror` build and under AddressSanitizer and
+checks (`tests/test_hostile.cpp`), 122 edb checks (`tests/test_edb.cpp`), 5 checks with a real arm-none-eabi-gdb
+(`tests/test_gdb.sh`), 143 emulator and UI checks (§7) and the API example, with 0 failures, on a clean `-Werror` build and under AddressSanitizer and
 UndefinedBehaviorSanitizer. The AVR headless output (serial, pins, PWM, memory, breakpoints) is byte-identical to
 the previous version on ten runs of the examples. The Zero and Due examples were compiled
 with arduino-cli (arduino:samd 1.8.14, arduino:sam 1.6.12) and run at 3 to 5 times real time headless. **Not
@@ -27,6 +29,7 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 
 | Date | Change |
 |---|---|
+| 2026-12-12 | **edb: a gdb-like debugger, VS Code and gdb on the shared core** (§10, approved by Gustavo: "CLI + DAP + gdb RSP", name `edb`; and "if we are going to also add the remotre gdb like server please enable also at the UI"). The debugging logic left the TUI for the library as `Session` (breakpoints by spec, step / next / finish / stepi / nexti / until, stop reasons, a full CFI backtrace, variables by scope, expressions, watchpoints, memory, registers by number, board I/O); the TUI now draws a `Session`. New in the library: `Commands` (gdb's command language), `DapServer` (VS Code), `GdbServer` (gdb remote protocol), `json`. New programs and files: `edb` (CLI, `--dap`, `--gdb`), `arduinoemu --gdb` and Run > GDB server (G), `vscode/edb/package.json.in` + `make vscode`, `examples/.vscode/` (launch and tasks for all five boards). Fixed on the way: pointer targets were unreadable on ARM (`mem_lo/hi`); avr-gcc ISR frames unwound to garbage (E11); a board switch left the watch hook on a freed machine (E16). An independent code review and security review (§10.11): 9 + 13 findings, all fixed, the worst a gdb client reading host files through `monitor file`. `detail::strf` no longer cuts texts at 1023 bytes. Tests: `bin/test_edb` (122), `tests/test_gdb.sh` (5, a real arm-none-eabi-gdb), `tests/isr_frame/` (an ISR with locals), all earlier checks unchanged, ASan/UBSan clean. |
 | 2026-12-11 | **Board menu: the Zero and the Due, the board in use marked.** The menu listed only the Nano, the Mega and the ATtiny2313. It is now built from one table with a compile-time check against `NUM_BOARDS`, shows a ✓ on the board in use and opens with it highlighted (B7, §3). The Zero is named "Arduino Zero" only; the `--mcu genuino_zero` alias is removed (Gustavo: "use only Zero instead of genuino"). Test: the Board menu opened in the debugger lists all five boards with the ✓ on the Zero after switching to it, opened on that row; `genuino_zero` is refused. |
 | 2026-12-11 | **nanoemu is renamed arduinoEmu** (Gustavo: "now lets rename nanoemu, it arduinoEmu"; he chose the whole name, §9). Repository github.com/solariun/arduinoEmu (GitHub redirects the old URL), binary `./arduinoemu`, namespace `arduinoemu`, headers `include/arduinoemu/`, library `build/lib/libarduinoemu.a`, tests `tests/test_arduinoemu.cpp`, `ARDUINOEMU_SHOTS`, logos `logos/arduinoemu-*` (the wordmark has new r, d, i and E strokes). The prebuilt AVR example firmware keeps its banners (`nanoemu demo - boot`). The rows below keep the name the project had then. |
 | 2026-12-11 | **Library API, Arduino Zero and Arduino Due; Graphicx 08be9af → 6a2fba9.** §8 (approved by Gustavo the same day) is built. The emulator moved out of `src/emu.h` into `libnanoemu` (`include/nanoemu/`, `src/lib/`): abstract `Machine`, `create_machine(Board, Options)`, no globals, so two boards can run in one process (`examples/api/two_boards.cpp`). AVR: `class Avr`, the same model and the same 104 checks. ARM: a Cortex-M core (`arm::Cpu`, ARMv6-M and ARMv7-M Thumb-2, NVIC, SysTick, exceptions) on two chip models, SAMD21 and SAM3X8E, event-driven (the core runs to the next peripheral event). Debugger: Board menu entries, Zero picture (the Due uses the Mega layout), Cortex-M registers, 0..3.3 V analog scaling, byte-addressed breakpoints and code. DWARF: `.debug_frame` CFA (ARM frame bases), typed stack operations (`DW_OP_convert`, `const_type`, `reinterpret`, float arithmetic, comparisons), struct pieces with no location shown as `<optimized out>`. Loader: an ELF segment is loaded from its first section (not the ELF header gcc puts before the Zero's 0x2000), a `.hex`/`.bin` takes its board from the `.elf` next to it, a Zero `.bin` goes after the 8 KB bootloader. Tests: `tests/test_thumb.cpp` (33, generated by `tools/gen_thumb_tests.py`), 35 new checks in `tests/test_nanoemu.cpp`, `tests/test_hostile.cpp` (11). **Security review** of every parser of untrusted input (§8.6): 13 findings fixed, the worst a guest firmware writing host memory through a forged exception return. |
@@ -58,7 +61,15 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 | `src/lib/samd21.cpp`, `src/lib/sam3x.cpp` | the ATSAMD21G18A and ATSAM3X8E peripherals |
 | `include/arduinoemu/debug_info.h` | `DebugInfo`: ELF symbols, line tables, RAM sections, AVR and ARM |
 | `include/arduinoemu/dwarf.h` | `dwarf::Info` (types, globals, scopes, location expressions, formatting), `dwarf::Frames` (CFA from `.debug_frame`) |
-| `include/arduinoemu/util.h` | `detail::strf`, `fmt_time`, ELF constants |
+| `include/arduinoemu/util.h` | `detail::strf`, `fmt_time`, `parse_size`, `parse_freq`, `mono`, ELF constants |
+| `include/arduinoemu/session.h`, `src/lib/session.cpp` | `Session`: the debugging core shared by the TUI and edb (§10.2) |
+| `include/arduinoemu/commands.h`, `src/lib/commands.cpp` | `Commands`: gdb's command language on a `Session` |
+| `include/arduinoemu/dap_server.h`, `src/lib/dap_server.cpp` | `DapServer`: the Debug Adapter Protocol (VS Code) |
+| `include/arduinoemu/gdb_server.h`, `src/lib/gdb_server.cpp` | `GdbServer`: the GDB remote serial protocol (edb and the TUI) |
+| `include/arduinoemu/json.h`, `src/lib/json.cpp` | a bounded JSON value, parser and writer |
+| `edb.cpp` | `main` of `edb`: the command line, `--dap`, `--gdb` |
+| `vscode/edb/package.json.in` | the VS Code extension (a manifest only), installed by `make vscode` |
+| `examples/.vscode/` | `launch.json` and `tasks.json`: every board with edb, and with gdb through `edb --gdb` |
 | `src/ui_util.h` | POSIX headers and the monotonic clock for the front end |
 | `src/scope.h` | pin and variable logs, sampling, FFT, triggers, measurements |
 | `src/watch.h` | watched variables and their write logs |
@@ -66,6 +77,7 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 | `tests/test_arduinoemu.cpp` | the emulator and UI self-test |
 | `tests/test_thumb.cpp`, `tests/thumb_cases.h`, `tools/gen_thumb_tests.py` | the Cortex-M core alone, with machine code from arm-none-eabi-as |
 | `tests/test_hostile.cpp`, `tests/hostile/`, `tools/gen_hostile.py` | malformed `.elf` files and DWARF (§8.6) |
+| `tests/test_edb.cpp`, `tests/test_gdb.sh` | the Session, the commands, the DAP and GDB servers, malformed JSON and packets; a real gdb (§10.10) |
 | `examples/api/two_boards.cpp` | the API example: several boards in one process |
 | `tools/logo.cpp`, `logos/` | the logo generator and its output |
 | `examples/` | demo, blink, asmtest (Nano), mega, attiny2313, zero, due |
@@ -118,13 +130,18 @@ are highlighted for one second. A global's group is decided by whether its name 
 ## 6. Build
 
 `make` runs `git submodule sync --recursive` and `git submodule update --init --recursive` first, unless
-`UPDATE=0`. `GRAPHICX=path` uses another Graphicx checkout. Targets: `arduinoemu` (default), `lib`
-(`build/lib/libarduinoemu.a`, built with `-Iinclude` only: the library needs no Graphicx), `test`, `examples`,
-`logos`, `clean`. A program using the library compiles with `-Iinclude` and links `build/lib/libarduinoemu.a`.
+`UPDATE=0`. `GRAPHICX=path` uses another Graphicx checkout. Targets: `arduinoemu` and `edb` (default), `lib`
+(`build/lib/libarduinoemu.a`, built with `-Iinclude` only: the library needs no Graphicx), `edb` (library only,
+no Graphicx), `vscode` (the VS Code extension into `~/.vscode/extensions`, `VSCODE_EXT=dir` elsewhere), `test`,
+`examples`, `logos`, `clean`. A program using the library compiles with `-Iinclude` and links `build/lib/libarduinoemu.a`.
 
 ## 7. Tests
 
-`make test` builds and runs `bin/test_thumb`, `bin/test_hostile`, `bin/test_arduinoemu` and `bin/api_example`.
+`make test` builds and runs `bin/test_thumb`, `bin/test_hostile`, `bin/test_edb`, `tests/test_gdb.sh`,
+`bin/test_arduinoemu` and `bin/api_example`.
+
+`bin/test_edb` (122) and `tests/test_gdb.sh` (5): §10.10. `tests/isr_frame/` holds `isr.c` and the two `.elf` files
+built from it (-Og, -O0) for the ISR-with-locals unwind.
 
 `bin/test_thumb` (33): the Cortex-M core with no chip around it. 25 programs (flags, shifts, loads/stores, push/pop,
 loops, BL/BX, CBZ, IT blocks, divide, bitfields, CLZ/RBIT/REV, long multiplies, SSAT/USAT, LDRD/STRD/LDM/STM, TBB,
@@ -133,7 +150,7 @@ exception number) and 8 disassembly texts. The machine
 code is in `tests/thumb_cases.h`, made by `tools/gen_thumb_tests.py` with arm-none-eabi-as, so the test needs no
 assembler.
 
-`bin/test_arduinoemu` (139):
+`bin/test_arduinoemu` (143):
 
 - the CPU and peripherals on the AVR examples;
 - the scope maths (frequency, duty, FFT peak);
@@ -346,4 +363,316 @@ everywhere a reader or a program meets the name.
 | **N2** Commands, files and identifiers are lower case; the product name is camel case | Unix commands and C++ identifiers are lower case (snake_case rule); "arduinoEmu" is how Gustavo writes it | `ArduinoEmu` binary (needs the shift key on every run) |
 | **N3** The prebuilt AVR firmware keeps printing `nanoemu demo`, `nanoemu Mega example`, `nanoemu asm self-test` | the demo and Mega images were built with a native avr-gcc 14.2 that is not on this machine, and asmtest needs avra; rebuilding them with Arduino's avr-gcc 7.3 would change the AVR baseline proved byte-identical in §8.5. Their sources keep the same strings so source and image agree | rebuilding the images with another compiler; editing strings inside the binaries |
 | **N4** History keeps the old name | the changelog and the atomicx2 spec record what was true then | rewriting history |
+
+
+## 10. edb: a gdb-like debugger on the shared core (approved by Gustavo 2026-12-12: CLI + DAP + RSP, name `edb`)
+
+**In plain words.** Today the TUI is the only way to debug: everything a debugger does (load the symbols, set a
+breakpoint at `file:line`, step a source line, show the variables in scope) lives in `src/debugger.h`, next to the
+drawing code. `edb` is a second way in, with no screen: a command line with gdb's commands, and two protocols so
+IDEs can drive it. VS Code talks to it directly (Debug Adapter Protocol, DAP), and gdb, CLion or Eclipse talk to
+it as a remote target (GDB Remote Serial Protocol, RSP). To make "change the core once, both inherit it" true,
+the debugging logic moves out of the TUI into the library as one class, `Session`. The TUI and the three edb front
+ends become thin layers on top of it.
+
+Gustavo's request (2026-12-12): "now I need a gdb like interface, so IDEs and also developers can also use it as
+such enabled by edb command, with all the necessary commmands for example visual studio code can parse and use as
+such a headless way to run our cores, the code must share the same core, alike an api, in a way that if we change
+the core, both the ui and the edb will automatically henrit the changes, the core must be a shared API. Also add
+documents and examples on how can we configure VSCODE to use it natevely for all board types".
+
+### 10.1 Layers
+
+```mermaid
+flowchart TB
+  subgraph LIB["libarduinoemu (include/arduinoemu/, shared by every program)"]
+    M["Machine (exists)<br/>Avr, arm::Cpu + SAMD21 / SAM3X8E<br/>+ new: registers by number"]
+    D["DebugInfo, dwarf (exist)<br/>+ new: full CFI unwind (backtrace)"]
+    S["Session (new)<br/>firmware + symbols, breakpoints by spec,<br/>run / step / next / finish, stop reasons,<br/>stack frames, variables, registers,<br/>memory, watchpoints, pins, ADC, serial"]
+    M --> S
+    D --> S
+  end
+  S --> TUI["arduinoemu (TUI)<br/>Debugger draws a Session"]
+  S --> CLI["edb (command line)<br/>gdb commands, -x script, -batch"]
+  S --> DAP["edb --dap<br/>Debug Adapter Protocol on stdio"]
+  S --> RSP["GdbServer: edb --gdb :PORT<br/>and arduinoemu --gdb :PORT (TUI)<br/>GDB Remote Serial Protocol"]
+  DAP --> VSC["VS Code (any board, no gdb needed)"]
+  RSP --> GDB["arm-none-eabi-gdb / avr-gdb<br/>VS Code cppdbg or cortex-debug, CLion, Eclipse"]
+```
+
+Every front end only calls `Session`. A fix or feature in `Machine`, `dwarf` or `Session` reaches the TUI and all
+of edb with no change in them. The TUI's own checks (143 today) must pass unchanged after it moves onto `Session`:
+that is the proof the move kept its behaviour.
+
+### 10.2 The Session API (as built: `include/arduinoemu/session.h`)
+
+In plain words: a `Session` is one board with its firmware and debugger state. A front end asks it to start a run,
+then gives it slices of time (`advance`) until it says "stopped, and here is why". Everything else is questions
+(where am I, what are the variables) and small actions (set a breakpoint, write a variable, drive a pin).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Stopped: load() (reason Entry, at the reset vector)
+  Stopped --> Running: start(RUN_CONTINUE / STEP_LINE / NEXT_LINE / FINISH / STEP_INSN / NEXT_INSN / UNTIL)
+  Running --> Running: advance(cycles) returns false (slice used up)
+  Running --> Stopped: advance() returns true, StopInfo{Breakpoint | Step | Watchpoint | Fault}
+  Running --> Stopped: pause() or request_pause() (any thread), StopInfo{Pause}
+  Stopped --> Stopped: backtrace, scopes, evaluate, assign, read/write memory, breakpoints, pins
+```
+
+```cpp
+namespace arduinoemu {
+enum class StopReason { None, Breakpoint, Step, Watchpoint, Pause, Fault, Entry };
+struct StopInfo { StopReason reason; uint32_t pc; int id; std::string text; };
+struct Breakpoint { int id; std::string spec, cond; uint32_t addr; bool resolved, enabled, temp; uint32_t hits, ignore; std::string error; };
+struct Watchpoint { int id; std::string expr; uint32_t addr, size; std::vector<uint8_t> old; bool enabled; uint32_t hits; };
+struct StackFrame { int level; uint32_t pc, cfa; std::string function, file; int line; dwarf::Machine regs; uint32_t lookup_pc; };
+struct VarItem;    // a variable, member, element or expression result: bytes + DWARF type, or a plain number
+struct VarGroup;   // FUNCTION / INLINED (innermost first, parameters first), STATICS, GLOBALS, CORE
+
+class Session {
+public:
+    Session(Board b = BOARD_NANO, const Options &o = Options());
+    std::unique_ptr<Machine> m;  DebugInfo dbg;  std::string fw_path;  std::vector<std::string> src_dirs;
+    bool load(const std::string &path, std::string &err, std::string *info = 0);   // stops at the reset vector
+    bool switch_board(Board b, std::string &err, bool reload = true);
+    void restart();
+    // breakpoints: "loop", "zero.ino:48", "48", "0x21C0"; a pending one resolves when firmware loads
+    int  add_breakpoint(const std::string &spec, std::string &err, const std::string &cond = "", bool temp = false);
+    bool remove_breakpoint(int id);  void clear_breakpoints();  bool enable_breakpoint(int id, bool on);
+    int  add_watchpoint(const std::string &expr, int frame, std::string &err);   // stops when a write changes it
+    int  add_watch_address(uint32_t addr, uint32_t size, std::string &err);    // gdb Z2
+    // running
+    enum RunKind { RUN_CONTINUE, RUN_STEP_LINE, RUN_NEXT_LINE, RUN_FINISH, RUN_STEP_INSN, RUN_NEXT_INSN, RUN_UNTIL };
+    bool start(RunKind k, std::string &err, uint32_t addr = 0, int frame = 0);
+    bool advance(uint64_t cycles, StopInfo &stop);      // true: stopped
+    void request_pause();  void pause();  StopInfo last_stop;
+    std::function<void(const StopInfo &)> on_stop;     // every stop, whoever caused it (TUI + GDB server)
+    // inspection
+    std::vector<StackFrame> backtrace(int max_frames = MAX_FRAMES) const;
+    std::vector<VarGroup> scopes(int frame, bool core = false);
+    std::vector<VarItem> children(const VarItem &v);
+    bool evaluate(const std::string &expr, int frame, VarItem &out, std::string &err);   // C expressions, $reg
+    bool assign(const std::string &lhs, const std::string &rhs, int frame, std::string &err);
+    std::string value_text(const VarItem &v);  std::string type_text(const VarItem &v) const;
+    bool read_target(uint32_t addr, size_t n, std::vector<uint8_t> &out) const;   // gdb's address space (E9)
+    bool write_target(uint32_t addr, const std::vector<uint8_t> &bytes);          // flash writes patch the image
+    std::string disassemble_one(uint32_t addr, int &len) const;
+    MemInfo mem_info() const;
+    // board I/O (what the TUI does with the mouse)
+    void drive_pin(int pin, int level);  void set_adc(int ch, int value);
+    void serial_in(const std::string &s);  std::string serial_out();
+};
+// Machine gained registers by number: reg_count(), reg_info(i) {name, bits}, reg(i), set_reg(i, v), halt().
+}
+```
+
+On top of `Session` (all in the library, so any program can serve the protocols):
+
+| Class | File | What |
+|---|---|---|
+| `Commands` | `commands.h/.cpp` | gdb's command language: one line in, gdb's text out. edb's prompt, the DAP Debug Console and gdb's `monitor` all run it |
+| `DapServer` | `dap_server.h/.cpp` | the Debug Adapter Protocol on two file descriptors (edb: stdin/stdout) |
+| `GdbServer` | `gdb_server.h/.cpp` | the GDB remote protocol on TCP; `run()` for edb, `service()` for the TUI's loop |
+| `json::Value`, `json::parse` | `json.h/.cpp` | the DAP's JSON, bounded (64 levels, 16 MiB) |
+
+### 10.3 The protocols: what and why
+
+| Front end | Who uses it | Board coverage | Needs on the user's machine |
+|---|---|---|---|
+| **edb (CLI)** | developers in a terminal, scripts, CI (`edb -batch -x cmds.gdb fw.elf`) | all 5 | nothing |
+| **edb --dap** | VS Code natively; also Neovim (nvim-dap), Emacs (dape), Zed, Helix | all 5 | VS Code + the tiny `vscode/edb` folder (no JavaScript, no npm) |
+| **edb --gdb :3333** | real gdb, VS Code cppdbg / cortex-debug, CLion, Eclipse | all 5 | arm-none-eabi-gdb (ships with the Arduino ARM cores; found here at 8.0.50) or avr-gdb (not shipped by Arduino; Homebrew tap osx-cross/avr, apt `gdb-avr`) |
+
+Recommendation: all three, built in this order: `Session` (and the TUI moved onto it), CLI, DAP, RSP. The CLI is
+also the DAP debug console: what you type in VS Code's Debug Console runs as an edb command.
+
+| Decision | Why | Rejected |
+|---|---|---|
+| **E1** The debugging logic moves into the library as `Session`; TUI and edb only call it | Gustavo: "if we change the core, both the ui and the edb will automatically henrit the changes" | edb with its own copy of the breakpoint / step / variable code (two copies drift); edb driving the TUI's `Debugger` class (drags the screen code into a headless tool) |
+| **E2** DAP for VS Code | VS Code's own protocol: breakpoints, stepping, variables, watch, hover, memory view, disassembly, all boards, no gdb to install | only RSP (AVR users need an avr-gdb that Arduino does not ship); a TypeScript extension that wraps edb (npm, node, a build step: a dependency) |
+| **E3** RSP as well | any gdb-based IDE works, and gdb's own command set for those who want the real thing | GDB/MI emulation (edb pretending to be gdb: hundreds of commands and per-version quirks the IDEs rely on) |
+| **E4** The VS Code side is one `package.json` that registers the debug type `edb` and runs `edb --dap` | no code, nothing to build; `make vscode` links it into `~/.vscode/extensions` | publishing to the Marketplace (account, signing; can come later) |
+| **E5** One thread in the debugger's view | atomicx threads, FreeRTOS tasks are the firmware's business; the CPU has one | showing RTOS threads (later, per-RTOS awareness) |
+| **E6** edb listens on 127.0.0.1 only unless `--gdb 0.0.0.0:PORT` is given | RSP can write any memory and register: it must not be open to the network by default | binding all interfaces |
+| **E7** Serial: firmware output becomes DAP `output` events (and a CLI pane); input via `serial "text"` | the console UART is how sketches talk | a separate PTY only (still available: `--pty`) |
+| **E8** The TUI serves the GDB remote protocol too: `arduinoemu --gdb [HOST:]PORT FW` and the Run menu's "GDB server" toggle. While gdb is attached, gdb and the TUI drive the same `Session`: a stop from either shows in both, and the screens keep updating | Gustavo, 2026-12-12: "if we are going to also add the remotre gdb like server please enable also at the UI"; one server class (`GdbServer`) serves edb and the TUI, so both inherit its changes | an RSP server in edb only |
+
+### 10.4 edb commands (gdb names, so gdb users need nothing new)
+
+| Group | Commands |
+|---|---|
+| Files | `file FW.elf`, `board nano\|mega\|attiny2313\|zero\|due`, `reload` |
+| Breakpoints | `break SPEC [if COND]`, `tbreak`, `delete [N]`, `disable/enable N`, `info breakpoints`, `watch VAR`, `rwatch`/`awatch` (refused: writes only, stated) |
+| Running | `run`, `continue [N]`, `step`, `next`, `finish`, `stepi`, `nexti`, `until LINE`, `interrupt` (Ctrl-C), `kill`, `reset` |
+| Stack | `backtrace`, `frame N`, `up`, `down`, `info frame` |
+| Data | `print EXPR`, `print/x`, `display EXPR`, `set var X = V`, `ptype`, `info locals`, `info args`, `info registers [NAME]`, `x/NFU ADDR`, `info symbol ADDR`, `list [SPEC]`, `disassemble [ADDR]` |
+| Board | `pin D2 0\|1\|float`, `adc A0 512`, `serial "text"`, `info pins`, `info peripherals`, `info memory` (RAM / stack / heap use) |
+| Session | `source FILE`, `help [CMD]`, `quit` |
+
+Options: `edb [--board B] [-x FILE] [-ex CMD] [-batch] [-q] [--dap] [--gdb [HOST:]PORT] [--speed X] [--max-time S] [-S DIR] [--ram/--flash/--freq as arduinoemu] [FW]`.
+Also built: `start` (run to `main`), `advance`, `condition N COND`, `ignore N COUNT`, `undisplay`, `whatis`, `info line / symbol / source / display / all-registers / serial / board`, `directory DIR`, `echo`, `monitor CMD`, `set listsize / pagination / confirm` (accepted, no effect). An empty line repeats `step`, `next`, `stepi`, `nexti`, `continue`, `list`, `x`. Abbreviations as gdb's (`b`, `c`, `n`, `s`, `si`, `ni`, `fin`, `bt`, `p`, `i`, `l`, `x`, `q` ...).
+
+### 10.5 DAP requests (as built)
+
+| Request | What edb does |
+|---|---|
+| `initialize` | capabilities: configurationDone, function / conditional / hit-count / instruction / data breakpoints, hover, setVariable, setExpression, restart, disassemble, read/writeMemory, stepping granularity, terminate |
+| `launch` (`attach` is the same) | `program`, `board` (switches the board), `speed`, `stopOnEntry`, `runToEntryPoint`, `sourceDirs`; loads, then sends `initialized` |
+| `setBreakpoints` | per source file, matched by file name; `condition`; `hitCondition` N stops at the Nth hit; answers the line the breakpoint really sits on |
+| `setFunctionBreakpoints`, `setInstructionBreakpoints` | by name / by address |
+| `dataBreakpointInfo`, `setDataBreakpoints` | a variable in memory, writes only (accessTypes `write`) |
+| `configurationDone` | stop on entry, or run to `runToEntryPoint` (a temporary breakpoint), or run |
+| `threads` | one: the board (E5) |
+| `stackTrace` | the unwound frames; `instructionPointerReference` for the Disassembly view |
+| `scopes` | one per variable group (each function / inlined function, statics, the sketch's globals, the core's globals as "expensive"), then Registers and Pins |
+| `variables`, `setVariable`, `setExpression` | children of structs / arrays; a register or a variable written in place |
+| `evaluate` | watch and hover: an expression; Debug Console (`repl`): an expression, else an edb command; `-exec CMD` or a backtick forces the command (E13) |
+| `continue`, `next`, `stepIn`, `stepOut`, `pause` | `granularity: instruction` steps one instruction (the Disassembly view) |
+| `readMemory`, `writeMemory`, `disassemble` | in gdb's address space (E9); disassembly can start before the reference |
+| `restart`, `disconnect`, `terminate` | reset and run again; end |
+
+Events: `initialized`, `stopped` (reason, `hitBreakpointIds`), `continued` (a run started from the Debug Console),
+`output` (the board's serial output, category `stdout`; edb's notes, `console`), `memory`, `terminated`.
+
+### 10.6 RSP (as built)
+
+Packets: `qSupported` (`PacketSize=4000;QStartNoAckMode+;swbreak+;hwbreak+;vContSupported+`, plus
+`qXfer:features:read+` on ARM), `QStartNoAckMode`, `qXfer:features:read:target.xml` (ARM), `?`, `g`/`G`, `p`/`P`,
+`m`/`M`/`X` (binary with `}` escapes), `Z0`/`Z1`/`z0`/`z1` (both are breakpoints: an emulator has no limit),
+`Z2`/`z2` (write watchpoints, 1..8 bytes of SRAM), `c`, `s`, `C`, `S`, `vCont?`, `vCont;c|s|t`, `k` (reset, drop
+the client), `D`, `R`, `vRun`, `qC`, `qfThreadInfo`, `qsThreadInfo`, `qAttached`, `qThreadExtraInfo`, `H`, `T`,
+`qRcmd` (gdb's `monitor`: any edb command, output as `O` packets), Ctrl-C (0x03) while running. Anything else gets
+the empty reply ("not supported"), as the protocol asks. Stop replies: `T05swbreak:;` for a breakpoint,
+`T05watch:ADDR;` for a watchpoint, `T02` for a pause, `T0b` for a fault, with `thread:1;`.
+
+Registers: ARM in `reg_count()` order (r0..r12, sp, lr, pc, xpsr in `org.gnu.gdb.arm.m-profile`; msp, psp,
+primask, basepri, faultmask, control in `org.gnu.gdb.arm.m-system`), described by the target XML. AVR as avr-gdb
+expects with no XML: r0..r31, SREG (1 byte), SP (2), PC (4, a byte address); flash at 0, SRAM at 0x800000.
+
+```mermaid
+sequenceDiagram
+  participant G as arm-none-eabi-gdb
+  participant R as GdbServer
+  participant S as Session
+  G->>R: $qSupported...#xx, $qXfer:features:read:target.xml:0,fff#xx
+  R-->>G: +$PacketSize=4000;...#xx, $l<target>...#xx
+  G->>R: $Z0,21c0,2#xx (break zero.ino:48)
+  R->>S: add_breakpoint("0x21c0")
+  G->>R: $vCont;c#xx
+  R->>S: start(RUN_CONTINUE)
+  Note over R,S: edb: GdbServer::run() advances in slices<br/>TUI: the TUI's loop advances, service() reads packets
+  S-->>R: on_stop(StopInfo{Breakpoint})
+  R-->>G: $T05swbreak:;thread:1;#xx
+```
+
+### 10.7 VS Code, every board (as built)
+
+| File | What |
+|---|---|
+| `vscode/edb/package.json.in` | the extension: no code, only a manifest. It registers the debug type `edb` (adapter: `edb --dap`), the launch attributes with descriptions, five snippets (one per board), `.ino`/`.pde` as C++ and breakpoints in C, C++ and assembly files |
+| `make vscode` | writes it, with the absolute path of this `edb`, to `~/.vscode/extensions/arduinoemu.edb-1.0.0/package.json` (`VSCODE_EXT=dir` for elsewhere). VS Code lists it (`code --list-extensions`) |
+| `examples/.vscode/launch.json` | open `examples/` in VS Code: "edb: Nano / Mega 2560 / ATtiny2313 / Zero / Due / Blink" (the extension), and "gdb: Zero / Due" (cppdbg + arm-none-eabi-gdb) and "gdb: Nano / Mega / ATtiny2313" (cppdbg + avr-gdb) |
+| `examples/.vscode/tasks.json` | the background tasks the "gdb:" configurations start first: `edb --gdb 3333 --board B FW`, ready when edb prints "waiting for gdb on" |
+
+### 10.8 Core work done for it
+
+| Piece | Before | Now |
+|---|---|---|
+| Backtrace | only the CFA rule of `.debug_frame` | every register rule (same, undefined, offset, val_offset, register; remember/restore capped at 16), the return address column from the CIE (AVR 36: 2 or 3 bytes of word address, high byte first; ARM 14: LR), ARM exception frames (EXC_RETURN, PSP, the alignment bit), avr-gcc ISRs (E11) |
+| Registers | `regs_text()` for the screen | `reg_count / reg_info / reg / set_reg` on `Machine`; `halt()` stops after the current instruction |
+| Source stepping | the TUI stepped instructions | step / next by the line table (a call is stepped over by a return breakpoint plus SP check; an interrupt taken in a step is run to its return; stepping into a function stops after its prologue); finish by the caller's return address and the frame's CFA |
+| Stop reasons | `Machine::event` text | `StopInfo` |
+| Watchpoints | write marks per SRAM byte (the watch log) | stop when a write changes the value, old and new value reported |
+| Pointers on ARM | `dwarf::Machine::mem_lo/hi` were 0 on ARM: pointer targets unreadable | set to SRAM, so `*p` and `p->x` work on the Zero and the Due |
+
+### 10.9 Decisions made while building
+
+| Decision | Why | Rejected |
+|---|---|---|
+| **E9** One address space for code and data, as gdb sees it: ARM as is; AVR flash at 0, SRAM at 0x800000 (`Session::read_target / write_target`). DAP memory references use it too | avr-gdb already works so; a DAP `instructionPointerReference` (code) and a variable's `memoryReference` (data) must not collide on a Harvard chip | separate DAP references per space (a second convention for the same thing) |
+| **E10** gdb `load` writes flash through `M`/`X`; no memory map, no `vFlash` | an emulator's flash is an array: patching the image is exact and simple | `qXfer:memory-map` + `vFlashErase/Write/Done` (three more packets for the same result) |
+| **E11** avr-gcc 7.3 ISRs: for a function starting with `push r1; push r0; in r0,SREG; push r0`, the stack offset is counted from the code (pushes minus pops up to the PC) and the CFA corrected by the difference | its CFI leaves out the SREG push and ignores the epilogue: the backtrace showed `0x0002 in 0x0002 ()` past `__vector_1`. Measured: CFI says 16 bytes at `__vector_1+44`, the code pushes 17 | trusting the CFI (wrong frames); a fixed +3 (the CFI does record two of the three pushes) |
+| **E12** One thread per front end: `poll()` on the client's descriptors, blocking while the board is stopped, a 2 ms timeout pacing real time while it runs | event-driven with no locks; the board is advanced only from one thread | a reader thread with a queue and a condition variable (locks around every `Session` call for nothing) |
+| **E13** Debug Console: an expression first, else an edb command; `-exec CMD` or `` `CMD `` forces a command | typing `a0.raw` or `bt` both just work | commands only (expressions need `p`); a prefix for every command |
+| **E14** gdb attaching pauses a running board; one client at a time (a second connection is closed) | gdb assumes a stopped target on connect | queueing clients |
+| **E15** The TUI serves gdb from its own loop (`GdbServer::service()` beside the PTY, every ≤ 10 ms) and passes stops through `Session::on_stop` | no thread in the TUI; the screen and gdb see the same stops | a server thread with locks around the session |
+| **E16** `Watches` re-reads the machine from the session in its write hook | a board switch freed the machine while the watch hook still pointed at it (found by the test suite as a crash after the TUI moved onto `Session`) | re-attaching by hand everywhere a machine changes |
+
+### 10.10 Proof (2026-12-12)
+
+| What | Result |
+|---|---|
+| `make all test`, `-Werror` | test_thumb 33/33, test_hostile 11/11, **test_edb 122/122**, **test_gdb.sh 5/5**, test_arduinoemu 143/143, api_example OK |
+| TUI behaviour after moving onto `Session` | headless output byte-identical to the previous binary on 10 runs (demo, mega, tiny, zero, due, blink, with and without breakpoints) |
+| `bin/test_edb` | Session on all five boards (breakpoint, backtrace, locals, step/next/finish, stepi, watchpoint, the INT0 ISR unwound into `micros ← main`), 30 CLI transcripts, JSON (11 malformed texts, 100000 nested arrays, escapes), DAP over pipes (launch with a board switch, breakpoints by file name, stack, scopes, variables, evaluate, the Debug Console, readMemory and disassemble in the AVR flash space, next, stepOut refused, pause, a malformed message survived, an oversized Content-Length closes), RSP through `feed()` (qSupported, g size, target.xml, Z0 + c + stop reply, p, monitor, m/M/X with escapes, 7 malformed packets, an endless packet dropped; AVR: g layout, flash at 0, SRAM at 0x800000) |
+| `tests/test_gdb.sh` | arm-none-eabi-gdb 8.0.50 against `edb --gdb`: Zero breakpoint + `info locals`, backtrace, a watchpoint (`New value = 200`); Due `load` + breakpoint + backtrace, `monitor info board`. Skipped, not failed, without that gdb |
+| By hand | the TUI with `--gdb`: arm-none-eabi-gdb set a breakpoint, continued, printed `a0`, stepped, ran `monitor`; VS Code lists the extension built by `make vscode` (`code --list-extensions`) |
+| AddressSanitizer + UndefinedBehaviorSanitizer (`-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined`) | the whole `make test` above: 0 failures, no sanitizer report |
+
+### 10.11 Code review and security review (2026-12-12)
+
+In plain words: the gdb port is the trust boundary. Whoever connects to it controls the emulated board (by
+design), but must not reach this machine: its files, its memory, or the TUI it runs in. VS Code's DAP runs over
+stdio, so its client is the IDE that started edb, and `program` reading a host file is by design.
+
+```mermaid
+flowchart LR
+  net["gdb client<br/>(TCP, no authentication)"] -->|"packets"| G["GdbServer"]
+  G -->|"qRcmd: board commands only"| C["Commands<br/>(host_files = false)"]
+  C -.->|"refused: file, source,<br/>directory, board"| H["host files / the TUI's board"]
+  ide["VS Code<br/>(stdio)"] --> D["DapServer"] --> C2["Commands<br/>(host_files = true)"]
+```
+
+Two independent reviews read the new code (no proof-of-concept was run; each fix below has a test that fails
+without it, unless marked).
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| S1 high | `monitor file PATH` loaded any host file as raw flash, then `m` read it back; `monitor source` echoed each line's first word | `Commands::host_files`: `file`, `source`, `directory`, `board` are refused from `qRcmd` | rsp security: monitor file / source |
+| S2 | `source /dev/zero`, a FIFO or a huge file: endless read | `source` takes regular files of at most 1 MiB (`stat`) | cli: source refuses a device |
+| S3 | a client that never reads froze edb or the whole TUI (`send` waited forever) | 50 waits of 100 ms, then the client is dropped | by reading (needs a stalled socket) |
+| S4 | input unbounded; junk bytes erased one by one (quadratic) | `MAX_INBUF` = 4 × `MAX_PACKET`; a read cursor, one erase per call; a `#` past `MAX_PACKET` drops the client | 200000 junk bytes |
+| S5 | a web page could POST `$qRcmd,...#cs` to 127.0.0.1:3333 (bytes before `$` were skipped) | a connection whose first byte is not `+ - $ ^C` is closed before anything runs | starts like HTTP |
+| S6 | `monitor monitor ...` recursed without limit (stack overflow from a 16 MiB DAP message) | repeated `monitor` words are dropped in a loop | 800 deep in one packet |
+| S7 | `monitor board` in the TUI skipped the TUI's own switch (a pin index past a 20-entry table) | refused from `qRcmd` (S1) | monitor board |
+| S8 low | a second pending client made `poll` spin at 100 % CPU | `service()` accepts and closes it | by reading |
+| S9 low | no warning on a non-loopback bind | edb's stderr and the TUI's status say "open to the network, no authentication" | by hand |
+| S10 low | `p`/`P` register number cast to int (-1 passed the check) | compared as `uint32_t` | by reading (`reg()` was bounds-checked anyway) |
+| S11 low | 16 MiB of `[[],[],...]` built a tree of gigabytes (copies) | `json::MAX_NODES` = 2^20, moves instead of copies | json: more values than MAX_NODES |
+| S12 low | DAP `frameId` / `startFrame` / `levels` overflowed `int` (UB) | clamped in `int64_t` (`frame_of`) | ASan/UBSan run |
+| S13 low | edb died by SIGPIPE when the IDE closed the pipe | `SIGPIPE` ignored in `main` | by hand |
+| R1 | an ISR with locals (a frame, or -O0) unwound to garbage: E11 counted pushes only, the CFI already counts the frame | when the ISR writes SPL/SPH, only the SREG push is missing, between the frame set-up and release (E17) | `tests/isr_frame/` -Og and -O0: 4 checks fail before |
+| R2 | a send failing inside `process()` emptied `inbuf`, then `erase(0, pos)` threw | `erase(0, min(pos, size))`, and a drop counter around `packet()` | by reading |
+| R3 | `Z0` answered OK from a stale map after `monitor delete` / the TUI cleared breakpoints: the target never stopped | the map entry counts only if the Session still has the breakpoint | by reading |
+| R4 | a second `Z2` on the same address leaked the first watchpoint | the old one is removed first | by reading |
+| R5 | ARM: frames above a handler of a PSP thread were read on MSP | PSP for every EXC_RETURN with the PSP bit | by reading (no RTOS example) |
+| R6 | `sizeof` matched as a prefix (`sizeofBuf`) | must end at a non-identifier character | by reading |
+| R7 | a Ctrl-C typed at the prompt paused the next run | cleared at the start of each run | by hand |
+| R8 | a blank line in `source` / `-x` repeated the previous command | blank lines are skipped in scripts | by reading |
+| R9 | `D` left the target halted (the protocol says it resumes); `"\ud800\u0041"` lost the `A`; DAP data breakpoints and `setVariable` on registers used frame 0 | detach removes gdb's breakpoints and resumes; the second escape is kept; an outer frame's variable gets the `dataId` `@FRAME:expr`; registers are written in frame 0 only | dap outer: the ISR's `buf[0]` watched from `leaf` (4 checks); the rest by reading |
+| R10 | found while testing S6: `detail::strf` cut every text at 1023 bytes | formatted again at its exact size | 800 deep in one packet |
+
+**E17** (from R1). avr-gcc's CFI for an ISR records the frame set-up (`in r28,SPL` ... `out SPL`) but not the
+SREG push. So in an ISR that writes SP, the correction is the prologue's missing pushes (measured: the CFA after
+the 3 pushes against the CFA at entry), applied between the last SP write of the set-up and the first of the
+release; elsewhere the CFI's answer is used. Rejected: counting `sbiw`/`subi` on r28:r29 too (several forms, and
+the CFI already has the number).
+
+### 10.12 Limits and open questions
+
+- The binary name `edb` is also the name of a Linux x86 debugger (edb-debugger, `/usr/bin/edb`). Installing ours
+  to `/usr/local/bin` would shadow or be shadowed by it. Proposal: keep `edb` (Gustavo's name), say so in the
+  README.
+- Reverse execution (`stepBack`, `reverse-step`) is not planned.
+- `rwatch`/`awatch` (read watchpoints) are refused: the models mark writes only.
+- Not checked: VS Code's own windows driving edb (the adapter is proved by the DAP transcripts and VS Code accepts
+  the extension; the README has no screenshots yet); avr-gdb (not installed here: the AVR side of the RSP is proved
+  by the packet tests only); Linux.
+- gdb uses the all-stop protocol: if the TUI resumes the board while gdb believes it is stopped, gdb is not told;
+  the next stop gdb waits for is reported normally.
+- `break FUNCTION` stops at the function's first address, before an -O0 prologue has stored the arguments, so
+  `b` shows a stale value there (correct one `next` later); gdb places it after the prologue. Not changed here.
+- Inlined functions are not separate frames (gdb shows them as frames); `finish` does not print the return value;
+  DAP `logMessage` (logpoints) is ignored; EEPROM is not readable through gdb or DAP (`info peripherals` shows it).
 

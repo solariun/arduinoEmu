@@ -7,6 +7,7 @@
 
 #include "scope.h"
 #include "arduinoemu/debug_info.h"
+#include "arduinoemu/session.h"
 
 enum WType { W_AUTO, W_U8, W_I8, W_U16, W_I16, W_U32, W_I32, W_F32, W_HEX, W_STR, NWTYPES };
 static const char *const WTYPE_NAME[NWTYPES] = {"auto", "u8", "i8", "u16", "i16", "u32", "i32", "float", "hex", "str"};
@@ -182,17 +183,32 @@ class Watches {
 public:
     std::vector<Watch> list;
     arduinoemu::Machine *m = 0;
+    arduinoemu::Session *sess = 0;
 
+    // alone on a machine: the write hook is ours
     void attach(arduinoemu::Machine &mach) {
         m = &mach;
+        sess = 0;
         m->on_watch = &Watches::hook;
         m->watch_ctx = this;
         remark();
     }
+    // through a session, which shares the write hook with its watchpoints
+    void attach(arduinoemu::Session &s) {
+        sess = &s;
+        m = s.m.get();
+        s.set_write_listener(&Watches::hook, &Watches::marks_cb, this);
+    }
     // marks every watched byte for the hook (after the list changes)
     void remark() {
         if (!m) return;
+        if (sess) { sess->remark(); return; }
         m->clear_wmarks();
+        mark_bytes();
+    }
+    static void marks_cb(void *ctx) { static_cast<Watches *>(ctx)->mark_bytes(); }
+    void mark_bytes() {
+        if (sess) m = sess->m.get();   // the session may have a new machine (a board switch)
         for (size_t i = 0; i < list.size(); i++) {
             Watch &w = list[i];
             if (!w.valid(*m) || !w.numeric()) continue;
@@ -209,6 +225,7 @@ public:
     }
     static void hook(void *ctx, uint32_t a) {
         Watches *self = (Watches *)ctx;
+        if (self->sess) self->m = self->sess->m.get();
         for (size_t i = 0; i < self->list.size(); i++) {
             Watch &w = self->list[i];
             if (w.numeric() && a >= w.addr && a < w.addr + w.width()) w.log.push(self->m->cycles, w.value(*self->m));

@@ -1186,6 +1186,11 @@ public:
     std::string periph_text() const override;
     int disasm(uint32_t addr, std::string &out, SymbolFn sym = 0, void *ctx = 0) const override;
     void dwarf_state(dwarf::Machine &dm) const override;
+    int reg_count() const override { return AVR_REG_COUNT; }
+    RegInfo reg_info(int i) const override;
+    uint32_t reg(int i) const override;
+    void set_reg(int i, uint32_t v) override;
+    static const int AVR_REG_SREG = 32, AVR_REG_SP = 33, AVR_REG_PC = 34, AVR_REG_COUNT = 35;
 };
 
 } // namespace arduinoemu

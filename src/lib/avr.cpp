@@ -125,6 +125,35 @@ void Avr::dwarf_state(dwarf::Machine &dm) const {
     dm.mem_hi = (uint32_t)ram.size();
     dm.mem = this;
     dm.byte_fn = avr_byte;
+    dm.ra_bytes = mcu->pc22 ? 3 : 2;   // CALL pushes the word address, high byte at the lower address
+    dm.ra_big_endian = true;
+    dm.ra_scale = 2;
+}
+
+RegInfo Avr::reg_info(int i) const {
+    static const char *const NAMES[32] = {"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12",
+                                          "r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23",
+                                          "r24", "r25", "r26", "r27", "r28", "r29", "r30", "r31"};
+    if (i >= 0 && i < 32) return RegInfo{NAMES[i], 8};
+    if (i == AVR_REG_SREG) return RegInfo{"SREG", 8};
+    if (i == AVR_REG_SP) return RegInfo{"SP", 16};
+    if (i == AVR_REG_PC) return RegInfo{"PC", 32};
+    return RegInfo{"", 0};
+}
+
+uint32_t Avr::reg(int i) const {
+    if (i >= 0 && i < 32) return ram[i];
+    if (i == AVR_REG_SREG) return ram[SREG_A];
+    if (i == AVR_REG_SP) return sp();
+    if (i == AVR_REG_PC) return pc * 2;
+    return 0;
+}
+
+void Avr::set_reg(int i, uint32_t v) {
+    if (i >= 0 && i < 32) ram[i] = (uint8_t)v;
+    else if (i == AVR_REG_SREG) ram[SREG_A] = (uint8_t)v;
+    else if (i == AVR_REG_SP) set_sp((uint16_t)v);
+    else if (i == AVR_REG_PC) pc = (v / 2) & pc_mask;
 }
 
 static std::string io_name(int a) {

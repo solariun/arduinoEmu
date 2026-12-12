@@ -7,3 +7,6 @@
 /bin/
 /arduinoemu.d
 /arduinoemu.dSYM/
+/edb
+/edb.d
+/edb.dSYM/

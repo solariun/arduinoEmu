@@ -74,6 +74,13 @@ struct PinRow {
     PinRow(const std::string &k, const std::string &v, bool h) : key(k), value(v), hw(h) {}
 };
 
+// One CPU register as debuggers number them (edb, the GDB remote protocol): AVR r0..r31, SREG, SP, PC (a byte
+// address); ARM r0..r12, sp, lr, pc, xpsr, then msp, psp, primask, basepri, faultmask, control
+struct RegInfo {
+    const char *name;
+    int bits;                      // 8, 16 or 32
+};
+
 // A serial port as the debugger shows it
 struct SerialInfo {
     std::string name;              // "Serial", "Serial1", "SerialUSB"
@@ -105,6 +112,7 @@ public:
     virtual void reset(bool hard) = 0;            // hard: power-on (counters and logs cleared too)
     virtual void step() = 0;                      // one instruction
     virtual void run_until(uint64_t target) = 0;  // until cycles >= target, a breakpoint or a stop
+    virtual void halt() { paused = true; }        // from a write hook: stop after the current instruction
     virtual uint32_t pc_addr() const = 0;         // byte address of the next instruction
     virtual uint32_t sp_addr() const = 0;
     virtual bool is_sleeping() const = 0;
@@ -171,6 +179,12 @@ public:
     typedef std::string (*SymbolFn)(void *ctx, uint32_t addr);       // a code address -> "<name+off>" or ""
     virtual int disasm(uint32_t addr, std::string &out, SymbolFn sym = 0, void *ctx = 0) const = 0; // length in bytes
     virtual void dwarf_state(dwarf::Machine &dm) const = 0;          // registers and memory for DWARF
+
+    // ---- registers by number (debuggers)
+    virtual int reg_count() const = 0;
+    virtual RegInfo reg_info(int i) const = 0;
+    virtual uint32_t reg(int i) const = 0;
+    virtual void set_reg(int i, uint32_t v) = 0;                      // ARM xpsr: the flags only
 
 protected:
     void init_logs();

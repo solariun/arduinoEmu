@@ -14,7 +14,9 @@ triggers, cursors, measurements, and an FFT and waterfall of any channel, digita
 
 Strict C++11, no third-party libraries. The interface is built with [Graphicx](https://github.com/solariun/Graphicx)
 widgets (a git submodule). The emulated boards are a **library** you can use from your own program (see
-[Use the boards from your program](#use-the-boards-from-your-program)).
+[Use the boards from your program](#use-the-boards-from-your-program)). The same debugger core also runs with no
+screen as **`edb`**: gdb's commands on the command line, **VS Code** debugging for every board, and a **gdb
+remote server** (see [Debug with edb, VS Code or gdb](#debug-with-edb-vs-code-or-gdb)).
 
 ![arduinoEmu running the demo sketch](docs/img/arduinoemu.png)
 
@@ -23,9 +25,12 @@ widgets (a git submodule). The emulated boards are a **library** you can use fro
 ```bash
 git clone --recursive https://github.com/solariun/arduinoEmu.git
 cd arduinoemu
-make            # fetches / updates the submodules first, then builds ./arduinoemu
+make            # fetches / updates the submodules first, then builds ./arduinoemu and ./edb
 make lib        # only the library: build/lib/libarduinoemu.a (needs no Graphicx)
-make test       # the self-tests (ARM core, malformed files, emulator, scope maths, the UI offscreen, the library)
+make edb        # only the headless debugger (needs no Graphicx)
+make vscode     # the VS Code extension for edb, into ~/.vscode/extensions
+make test       # the self-tests (ARM core, malformed files, edb and its servers, a real gdb if found,
+                # emulator, scope maths, the UI offscreen, the library)
 ```
 
 - Every `make` first runs `git submodule update --init --recursive`. Use `make UPDATE=0` to leave the submodules alone,
@@ -209,6 +214,7 @@ Controls (the buttons above the lanes do the same):
 | `i` / `c` | type to the serial port / clear the console |
 | `w` `e` `y` Delete | watch, edit, retype, remove a variable |
 | ↑ ↓ ← → Enter | PINS: select a pin, drive it LOW/HIGH or change an ADC voltage, cycle float/HIGH/LOW |
+| `G` | GDB server on / off (Run menu): gdb connects with `target remote :3333` |
 | `q` | quit |
 
 The serial port is also a pseudo-terminal; its path, such as `/dev/ttys004`, is in the SERIAL title, so
@@ -285,16 +291,120 @@ Build it with `make lib`, then `c++ -std=c++11 -Iinclude my.cpp build/lib/libard
 `include/arduinoemu/machine.h` lists the whole interface; `include/arduinoemu/arm_cpu.h` is the Cortex-M core alone, for
 a chip of your own (implement `arm::Bus`).
 
+## Debug with edb, VS Code or gdb
+
+`edb` is the debugger without the screen. It uses the same core as the TUI (the library's `Session`), so a fix in
+the core reaches both. Three ways to drive it:
+
+```mermaid
+flowchart LR
+  subgraph lib["libarduinoemu"]
+    S["Session<br/>breakpoints, step, backtrace,<br/>variables, watchpoints"]
+  end
+  S --> T["arduinoemu<br/>(the TUI)"]
+  S --> C["edb<br/>gdb commands"]
+  S --> D["edb --dap"]
+  S --> G["edb --gdb :3333<br/>arduinoemu --gdb :3333"]
+  D --> V["VS Code<br/>(any board, no gdb)"]
+  G --> GDB["arm-none-eabi-gdb, avr-gdb,<br/>VS Code cppdbg, CLion, Eclipse"]
+```
+
+### The command line
+
+gdb's commands and abbreviations; `help` lists them, `help CMD` explains one.
+
+```text
+$ ./edb examples/zero/zero.elf
+Reading symbols from examples/zero/zero.elf, 256 symbols, 2944 lines
+(edb) break zero.ino:48
+Breakpoint 1 at 0x000021C0: file zero.ino, line 48.
+(edb) run
+ready
+t=100 a0=
+Breakpoint 1, loop () at zero.ino:48
+48	    Serial.print(a0.raw);
+(edb) p a0
+$1 = {raw=512, volts=1.65161, high=true}
+(edb) bt
+#0  loop () at zero.ino:48
+#1  0x00002f5a in main () at main.cpp:53
+(edb) adc 0 1023
+A0 = 1023 (3.300 V)
+(edb) watch last
+Hardware watchpoint 2: last
+(edb) c
+```
+
+| Group | Commands |
+|---|---|
+| run | `run`, `start`, `continue [N]`, `step`/`next`/`stepi`/`nexti [N]`, `finish`, `until LOC`, `advance LOC`, `kill`, Ctrl-C |
+| breakpoints | `break LOC [if COND]`, `tbreak`, `delete`, `disable`, `enable`, `condition`, `ignore`, `watch VAR`, `info breakpoints` |
+| stack | `backtrace`, `frame N`, `up`, `down`, `info frame` |
+| data | `print[/x] EXPR`, `print X = V`, `set var X = V`, `display`, `ptype`, `whatis`, `info locals/args/registers`, `x/NFU ADDR`, `list`, `disassemble` |
+| the board | `pin D2 0\|1\|float`, `adc A0 512`, `serial "text\n"`, `info pins/peripherals/memory/serial/board`, `board due` |
+
+Scripts and CI: `./edb -batch -ex "break loop" -ex run -ex bt fw.elf` or `-x commands.gdb`; `--max-time S` stops
+a run that never reaches its breakpoint. The firmware's serial output is printed as it runs.
+
+### VS Code
+
+Every board, no gdb to install:
+
+```bash
+make vscode                      # once: registers the "edb" debugger in VS Code (restart VS Code after it)
+code examples                    # then Run and Debug (Ctrl/Cmd+Shift+D): "edb: Nano", "edb: Zero", ...
+```
+
+Breakpoints in the `.ino`, the Variables pane (one group per function, statics, globals, the core's globals,
+Registers, Pins), Watch, hover, Call Stack, the Disassembly view, the memory viewer, data breakpoints (Break on
+Value Change). The Debug Console takes an expression (`a0.raw * 2`) or an edb command (`pin D2 0`, `info memory`,
+`adc 0 900`); the serial output appears there too. For your own sketch, add a configuration to your
+`.vscode/launch.json` (or use the "edb: ..." snippets):
+
+```jsonc
+{
+  "type": "edb",
+  "request": "launch",
+  "name": "edb: my sketch on the Zero",
+  "program": "${workspaceFolder}/build/my_sketch.ino.elf",   // arduino-cli compile --output-dir build
+  "board": "zero",                                            // nano, mega, attiny2313, zero, due (an .elf knows)
+  "runToEntryPoint": "setup",                                 // or "stopOnEntry": true
+  "speed": 1                                                  // x real time; 0 = as fast as possible
+}
+```
+
+### gdb (and IDEs built on it)
+
+```bash
+./edb --gdb 3333 examples/zero/zero.elf                       # waits for gdb on 127.0.0.1:3333
+arm-none-eabi-gdb examples/zero/zero.elf -ex "target remote :3333"
+```
+
+Then gdb's own commands: `break`, `continue`, `next`, `watch`, `load`, `monitor info memory` (`monitor` runs any
+edb command). The TUI serves gdb as well: `./arduinoemu --gdb 3333 fw.elf`, or `G` / Run > GDB server, and the
+screen follows what gdb does. arm-none-eabi-gdb comes with the Arduino SAMD / SAM cores
+(`~/Library/Arduino15/packages/arduino/tools/arm-none-eabi-gcc/*/bin/`); avr-gdb does not come with Arduino
+(Homebrew tap `osx-cross/avr`, apt `gdb-avr`). `examples/.vscode/` also has "gdb: ..." configurations for the
+Microsoft C/C++ extension, with a task that starts `edb --gdb` first.
+
+The server listens on 127.0.0.1 only. `--gdb 0.0.0.0:3333` opens it to the network: anyone who connects controls
+the emulated board (memory, registers, flash), so do that on a trusted network only. `monitor` refuses the edb
+commands that read this machine's files (`file`, `source`, `directory`).
+
+Note: a Linux x86 debugger called edb (edb-debugger) also exists; this `edb` is a different program.
+
 ## Code layout
 
 | File | |
 |---|---|
 | `arduinoemu.cpp` | `main`: options, picking the board, the run modes |
-| `include/arduinoemu/`, `src/lib/` | **the library**: `machine.h` (the API), `avr.h` (Nano, Mega, ATtiny2313), `arm_cpu.h` (Cortex-M0+/M3), `arm_machine.h`, `samd21.cpp` (Zero), `sam3x.cpp` (Due), `debug_info.h` (ELF symbols, lines), `dwarf.h` (variables, call frames) |
+| `edb.cpp` | `main` of edb: the command line, `--dap`, `--gdb` |
+| `include/arduinoemu/`, `src/lib/` | **the library**: `machine.h` (the API), `avr.h` (Nano, Mega, ATtiny2313), `arm_cpu.h` (Cortex-M0+/M3), `arm_machine.h`, `samd21.cpp` (Zero), `sam3x.cpp` (Due), `debug_info.h` (ELF symbols, lines), `dwarf.h` (variables, call frames), `session.h` (the debugger core), `commands.h` (gdb's commands), `dap_server.h` (VS Code), `gdb_server.h` (gdb remote), `json.h` |
+| `vscode/edb/`, `examples/.vscode/` | the VS Code extension (`make vscode`) and launch / task examples for every board |
 | `src/scope.h` | sampling, FFT, triggers, measurements |
 | `src/watch.h` | watched variables |
 | `src/debugger.h` | the Graphicx interface and the real-time, headless and serial loops |
-| `tests/test_arduinoemu.cpp`, `tests/test_thumb.cpp`, `tests/test_hostile.cpp` | the self-tests (the Thumb cases come from `tools/gen_thumb_tests.py`, the malformed files in `tests/hostile/` from `tools/gen_hostile.py`) |
+| `tests/test_arduinoemu.cpp`, `tests/test_thumb.cpp`, `tests/test_hostile.cpp`, `tests/test_edb.cpp`, `tests/test_gdb.sh` | the self-tests (the Thumb cases come from `tools/gen_thumb_tests.py`, the malformed files in `tests/hostile/` from `tools/gen_hostile.py`) |
 | `tools/logo.cpp` | generates `logos/` (`make logos`) |
 
 [spec.md](spec.md) describes the design and keeps the change log.

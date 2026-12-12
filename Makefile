@@ -1,7 +1,9 @@
 # arduinoEmu - Arduino Nano / Mega / ATtiny2313 / Zero / Due emulator with a terminal debugger (C++11; UI: Graphicx).
 #
-#   make            arduinoemu (and build/lib/libarduinoemu.a, build/lib/libgraphicx.a); first fetches /
+#   make            arduinoemu and edb (and build/lib/libarduinoemu.a, build/lib/libgraphicx.a); first fetches /
 #                   updates the submodules (recursively): make UPDATE=0 leaves them alone
+#   make edb        the headless debugger only: gdb-like CLI, DAP (VS Code) and GDB remote server
+#   make vscode     install the VS Code extension that registers the "edb" debugger (vscode/edb)
 #   make lib        build/lib/libarduinoemu.a only: the machines as a library (headers in include/arduinoemu)
 #   make test       build and run tests/test_arduinoemu (offscreen UI tests included)
 #   make examples   rebuild the example firmware (needs arduino-cli with the arduino:avr core)
@@ -46,9 +48,9 @@ LIB_SRCS := $(wildcard src/lib/*.cpp)
 LIB_OBJS := $(patsubst src/lib/%.cpp,build/lib/obj/%.o,$(LIB_SRCS))
 LIB_NANO := build/lib/libarduinoemu.a
 
-.PHONY: all lib test examples clean
+.PHONY: all lib test examples clean vscode
 
-all: arduinoemu
+all: arduinoemu edb
 
 lib: $(LIB_NANO)
 
@@ -73,6 +75,16 @@ $(LIB_GFX): $(GFX_OBJS)
 arduinoemu: arduinoemu.cpp $(HEADERS) $(LIB_NANO) $(LIB_GFX)
 	$(CXX) $(NANO_FLAGS) $(CXXFLAGS) -o $@ arduinoemu.cpp $(LIB_NANO) $(LIB_GFX) $(LIBS)
 
+# VS Code: the extension that registers the "edb" debug type (a manifest, no code), pointing at this edb
+VSCODE_EXT ?= $(HOME)/.vscode/extensions/arduinoemu.edb-1.0.0
+vscode: edb vscode/edb/package.json.in
+	@mkdir -p "$(VSCODE_EXT)"
+	sed 's|@EDB@|$(abspath edb)|' vscode/edb/package.json.in > "$(VSCODE_EXT)/package.json"
+	@echo "installed $(VSCODE_EXT): restart VS Code, then open examples/ and Run and Debug"
+
+edb: edb.cpp $(wildcard include/arduinoemu/*.h) $(LIB_NANO)
+	$(CXX) $(LIB_FLAGS) $(CXXFLAGS) -o $@ edb.cpp $(LIB_NANO)
+
 bin/test_arduinoemu: tests/test_arduinoemu.cpp $(HEADERS) $(LIB_NANO) $(LIB_GFX)
 	@mkdir -p bin
 	$(CXX) $(NANO_FLAGS) $(CXXFLAGS) -o $@ tests/test_arduinoemu.cpp $(LIB_NANO) $(LIB_GFX) $(LIBS)
@@ -86,14 +98,20 @@ bin/test_hostile: tests/test_hostile.cpp $(HEADERS) $(LIB_NANO)
 	@mkdir -p bin
 	$(CXX) $(LIB_FLAGS) $(CXXFLAGS) -o $@ tests/test_hostile.cpp $(LIB_NANO)
 
+bin/test_edb: tests/test_edb.cpp $(HEADERS) $(LIB_NANO)
+	@mkdir -p bin
+	$(CXX) $(LIB_FLAGS) $(CXXFLAGS) -pthread -o $@ tests/test_edb.cpp $(LIB_NANO)
+
 # two machines in one process, through the library's API only
 bin/api_example: examples/api/two_boards.cpp $(LIB_NANO)
 	@mkdir -p bin
 	$(CXX) $(LIB_FLAGS) $(CXXFLAGS) -o $@ examples/api/two_boards.cpp $(LIB_NANO)
 
-test: bin/test_arduinoemu bin/test_thumb bin/test_hostile bin/api_example
+test: bin/test_arduinoemu bin/test_thumb bin/test_hostile bin/test_edb bin/api_example edb
 	./bin/test_thumb
 	./bin/test_hostile
+	./bin/test_edb
+	sh tests/test_gdb.sh
 	./bin/test_arduinoemu
 	./bin/api_example examples/blink/blink.elf examples/zero/zero.elf examples/due/due.elf
 
@@ -112,6 +130,6 @@ logos: bin/logo
 	./bin/logo logos
 
 clean:
-	rm -rf arduinoemu bin build
+	rm -rf arduinoemu edb bin build
 
 -include $(GFX_OBJS:.o=.d) $(LIB_OBJS:.o=.d)

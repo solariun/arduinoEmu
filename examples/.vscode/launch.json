@@ -1,0 +1,119 @@
+{
+  // Open the examples folder in VS Code (code examples), then Run and Debug (Ctrl/Cmd+Shift+D) and pick one.
+  //
+  // "edb: ..."  the edb debugger itself (make vscode installs the extension that adds the "edb" type): breakpoints
+  //             in the .ino, Variables, Watch, Call Stack, Disassembly, Memory, Debug Console with edb's commands.
+  // "gdb: ..."  the Microsoft C/C++ extension (cppdbg) driving arm-none-eabi-gdb / avr-gdb, connected to
+  //             "edb --gdb 3333", which tasks.json starts first. For people who want their own gdb.
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "edb: Nano (demo)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo/demo.elf",
+      "board": "nano",
+      "runToEntryPoint": "setup"
+    },
+    {
+      "name": "edb: Mega 2560 (mega)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/mega/mega.elf",
+      "board": "mega",
+      "runToEntryPoint": "setup"
+    },
+    {
+      "name": "edb: ATtiny2313 (attiny2313)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/attiny2313/tiny.elf",
+      "board": "attiny2313",
+      "runToEntryPoint": "main"
+    },
+    {
+      "name": "edb: Zero (zero)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/zero/zero.elf",
+      "board": "zero",
+      "runToEntryPoint": "setup"
+    },
+    {
+      "name": "edb: Due (due)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/due/due.elf",
+      "board": "due",
+      "runToEntryPoint": "setup"
+    },
+    {
+      "name": "edb: Blink, stop at reset, 1/10 speed",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/blink/blink.elf",
+      "stopOnEntry": true,
+      "speed": 0.1
+    },
+    {
+      "name": "gdb: Zero (arm-none-eabi-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/zero/zero.elf",
+      "cwd": "${workspaceFolder}/zero",
+      "MIMode": "gdb",
+      "miDebuggerPath": "arm-none-eabi-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: zero",
+      "stopAtConnect": true
+    },
+    {
+      "name": "gdb: Due (arm-none-eabi-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/due/due.elf",
+      "cwd": "${workspaceFolder}/due",
+      "MIMode": "gdb",
+      "miDebuggerPath": "arm-none-eabi-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: due",
+      "stopAtConnect": true
+    },
+    {
+      "name": "gdb: Nano (avr-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/demo/demo.elf",
+      "cwd": "${workspaceFolder}/demo",
+      "MIMode": "gdb",
+      "miDebuggerPath": "avr-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: nano",
+      "stopAtConnect": true
+    },
+    {
+      "name": "gdb: Mega 2560 (avr-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/mega/mega.elf",
+      "cwd": "${workspaceFolder}/mega",
+      "MIMode": "gdb",
+      "miDebuggerPath": "avr-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: mega",
+      "stopAtConnect": true
+    },
+    {
+      "name": "gdb: ATtiny2313 (avr-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/attiny2313/tiny.elf",
+      "cwd": "${workspaceFolder}/attiny2313",
+      "MIMode": "gdb",
+      "miDebuggerPath": "avr-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: attiny2313",
+      "stopAtConnect": true
+    }
+  ]
+}

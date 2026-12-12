@@ -43,6 +43,9 @@ static void usage(const char *p) {
             "  -w WATCH     watch a variable: name[:type] or 0xADDR[:type|bytes] (repeatable; TUI)\n"
             "  -S DIR       extra directory to search for source files (repeatable)\n"
             "  -p           start paused\n"
+            "  --gdb [HOST:]PORT  serve the GDB remote protocol from the TUI (127.0.0.1 unless HOST is given):\n"
+            "               arm-none-eabi-gdb / avr-gdb \"target remote :PORT\" drives the board on screen;\n"
+            "               also Run > GDB server (G). The headless debugger is edb (edb --help)\n"
             "  --ram BYTES  (ATmega328P) test with more SRAM than the 328P's 2K (e.g. 4096, 8K; multiple of 256, max 65280)\n"
             "  --flash SIZE test with more flash than 32K: 64K or 128K\n",
             p);
@@ -52,25 +55,12 @@ static const double MIN_FREQ = 1e3, MAX_FREQ = 1e8;
 static const long MIN_RAM = 2048, MAX_RAM = 0xFF00, RAM_STEP = 256;
 
 // size in bytes: 4096, 8K, 64k
-static long parse_size(const char *t) {
-    char *e = 0;
-    long v = strtol(t, &e, 10);
-    if (e && (*e == 'k' || *e == 'K')) v *= 1024;
-    return v;
-}
-
-// "20M", "20MHz", "8000k", "16000000" -> Hz
-static double parse_freq(const char *t) {
-    char *e = 0;
-    double v = strtod(t, &e);
-    if (e && (*e == 'm' || *e == 'M')) v *= 1e6;
-    else if (e && (*e == 'k' || *e == 'K')) v *= 1e3;
-    return v;
-}
+using arduinoemu::detail::parse_size;
+using arduinoemu::detail::parse_freq;
 
 int main(int argc, char **argv) {
     double hsecs = -1;
-    std::string inject, file;
+    std::string inject, file, gdb_addr;
     std::vector<std::string> bps, dirs, watch_specs;
     bool start_paused = false, serial_only = false;
     double speed = 1, hold_speed = 0.0001;
@@ -86,6 +76,7 @@ int main(int argc, char **argv) {
         else if (a == "-S" && i + 1 < argc) dirs.push_back(argv[++i]);
         else if (a == "-p") start_paused = true;
         else if (a == "-c" || a == "--serial") serial_only = true;
+        else if (a == "--gdb" && i + 1 < argc) gdb_addr = argv[++i];
         else if (a == "--speed" && i + 1 < argc) speed = atof(argv[++i]);
         else if (a == "--hold-speed" && i + 1 < argc) hold_speed = atof(argv[++i]);
         else if (a == "--mcu" && i + 1 < argc) {
@@ -124,8 +115,11 @@ int main(int argc, char **argv) {
     }
     static Debugger *pdbg = new Debugger((arduinoemu::Board)board, o); // large (pin logs), so on the heap
     Debugger &d = *pdbg;
-    d.bp_specs = bps;
     d.src_dirs = dirs;
+    for (size_t i = 0; i < bps.size(); i++) {   // kept until the firmware loads, then resolved against its symbols
+        std::string e;
+        d.S.add_breakpoint(bps[i], e);
+    }
     d.hold_speed = hold_speed;
     if (!file.empty() && !d.load(file)) {
         fprintf(stderr, "%s\n", d.msg.c_str());
@@ -142,5 +136,9 @@ int main(int argc, char **argv) {
         return d.run_headless(hsecs, inject);
     }
     d.m->paused = start_paused || file.empty();
+    if (!gdb_addr.empty()) {
+        if (!d.start_gdb(gdb_addr)) { fprintf(stderr, "%s\n", d.msg.c_str()); return 1; }
+        d.m->paused = true;   // a gdb client finds the target stopped (it resumes it, or Space does)
+    }
     return d.run_tui();
 }

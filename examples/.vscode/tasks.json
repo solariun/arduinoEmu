@@ -1,0 +1,13 @@
+{
+  // The "gdb: ..." launch configurations start one of these first: edb as a GDB server on localhost:3333.
+  // It keeps running between debug sessions (gdb can connect again); Terminal > Terminate Task stops it.
+  // ${workspaceFolder}/../edb is the edb built in the repository (make edb); put your own path if edb is elsewhere.
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "edb --gdb: nano", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "nano", "${workspaceFolder}/demo/demo.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
+    { "label": "edb --gdb: mega", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "mega", "${workspaceFolder}/mega/mega.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
+    { "label": "edb --gdb: attiny2313", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "attiny2313", "${workspaceFolder}/attiny2313/tiny.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
+    { "label": "edb --gdb: zero", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "zero", "${workspaceFolder}/zero/zero.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
+    { "label": "edb --gdb: due", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "due", "${workspaceFolder}/due/due.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } }
+  ]
+}

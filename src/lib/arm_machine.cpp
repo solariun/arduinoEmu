@@ -160,6 +160,53 @@ void ArmMachine::dwarf_state(dwarf::Machine &dm) const {
     dm.data_base = 0;
     dm.mem = this;
     dm.byte_fn = [](const void *ctx, uint32_t a) -> uint8_t { return static_cast<const ArmMachine *>(ctx)->cpu.peek(a); };
+    dm.ra_bytes = 4;
+    dm.ra_big_endian = false;
+    dm.ra_scale = 1;
+    dm.mem_lo = cpu.ram_base;
+    dm.mem_hi = cpu.ram_base + (uint32_t)cpu.ram.size();
+}
+
+// PSP is the active stack pointer in thread mode with CONTROL.SPSEL set; the inactive one is kept banked
+static bool psp_active(const arm::Cpu &c) { return (c.control & 2) && c.ipsr == 0; }
+
+RegInfo ArmMachine::reg_info(int i) const {
+    static const char *const NAMES[ARM_REG_COUNT] = {"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11",
+                                                    "r12", "sp", "lr", "pc", "xpsr", "msp", "psp", "primask", "basepri",
+                                                    "faultmask", "control"};
+    if (i < 0 || i >= ARM_REG_COUNT) return RegInfo{"", 0};
+    return RegInfo{NAMES[i], i >= ARM_REG_PRIMASK ? 8 : 32};
+}
+
+uint32_t ArmMachine::reg(int i) const {
+    if (i >= 0 && i <= ARM_REG_PC) return cpu.r[i];
+    switch (i) {
+    case ARM_REG_XPSR: return cpu.xpsr();
+    case ARM_REG_MSP: return psp_active(cpu) ? cpu.msp : cpu.r[13];
+    case ARM_REG_PSP: return psp_active(cpu) ? cpu.r[13] : cpu.psp;
+    case ARM_REG_PRIMASK: return cpu.primask;
+    case ARM_REG_BASEPRI: return cpu.basepri;
+    case ARM_REG_FAULTMASK: return cpu.faultmask;
+    case ARM_REG_CONTROL: return cpu.control;
+    default: return 0;
+    }
+}
+
+void ArmMachine::set_reg(int i, uint32_t v) {
+    if (i >= 0 && i < ARM_REG_PC) { cpu.r[i] = v; return; }
+    switch (i) {
+    case ARM_REG_PC: cpu.r[15] = v & ~1u; break;
+    case ARM_REG_XPSR:
+        cpu.n = (v >> 31) & 1; cpu.z = (v >> 30) & 1; cpu.c = (v >> 29) & 1; cpu.v = (v >> 28) & 1; cpu.q = (v >> 27) & 1;
+        break;
+    case ARM_REG_MSP: if (psp_active(cpu)) cpu.msp = v; else cpu.r[13] = v; break;
+    case ARM_REG_PSP: if (psp_active(cpu)) cpu.r[13] = v; else cpu.psp = v; break;
+    case ARM_REG_PRIMASK: cpu.primask = v & 1; break;
+    case ARM_REG_BASEPRI: cpu.basepri = v & 0xFF; break;
+    case ARM_REG_FAULTMASK: cpu.faultmask = v & 1; break;
+    case ARM_REG_CONTROL: cpu.control = v & 3; break;
+    default: break;
+    }
 }
 
 } // namespace arduinoemu

@@ -165,6 +165,10 @@ struct Machine {
     uint32_t mem_lo = 0, mem_hi = 0; // readable data addresses (for pointers)
     bool have_cfa = false;
     uint32_t cfa = 0;
+    // how a return address is stored (call frame unwinding): AVR 2 or 3 bytes of word address, high byte first;
+    // ARM 4 bytes little-endian
+    int ra_bytes = 4, ra_scale = 1;
+    bool ra_big_endian = false;
     const void *mem = 0;
     uint8_t (*byte_fn)(const void *ctx, uint32_t addr) = 0;
     uint8_t byte(uint32_t a) const { return byte_fn ? byte_fn(mem, a) : 0; }
@@ -1262,12 +1266,15 @@ private:
 };
 
 // ------------------------------------------------------------ call frames --
-// The canonical frame address (CFA) at a code address, from .debug_frame (DWARF 2..4 call frame information):
-// the value SP had at the call. gcc for ARM gives local variables the frame base DW_OP_call_frame_cfa, so the
-// variable viewer needs it. Only the CFA rule is tracked (register + offset); the other registers' rules are
-// read and skipped. A frame whose CFA is an expression has no answer.
+// Call frame information (.debug_frame, DWARF 2..4): at a code address, the canonical frame address (CFA: the
+// value SP had at the call) and where each register the function saved can be found. cfa() gives the CFA (gcc
+// for ARM gives local variables the frame base DW_OP_call_frame_cfa); unwind() goes one frame up: the caller's
+// registers, SP and return address, which is how a backtrace walks the stack. A rule given as a DWARF expression
+// has no answer (gcc does not emit them for these targets).
 class Frames {
 public:
+    static const int MAX_REGS = 40;   // AVR: r0..r31, 32 = SP, 36 = the return address column; ARM: r0..r15
+
     void clear() { fdes.clear(); cies.clear(); }
     bool empty() const { return fdes.empty(); }
 
@@ -1280,6 +1287,7 @@ public:
             if (len == 0 || len == 0xFFFFFFFFu || len > (uint32_t)(c.end - c.p)) break;   // (64-bit DWARF: not used here)
             const uint8_t *next = c.p + len;
             Cursor e = {c.p, next};
+            if (next - c.p < 4) break;
             uint32_t id = e.u32();
             if (id == CIE_ID) {
                 Cie ci;
@@ -1288,12 +1296,13 @@ public:
                 if (ver >= 4) { e.u8(); e.u8(); }                    // address size, segment selector size
                 ci.code_align = (uint32_t)e.uleb();
                 ci.data_align = e.sleb();
-                if (ver == 1) e.u8(); else e.uleb();                 // return address register
-                ci.ok = aug.empty();                                  // .debug_frame CIEs carry no augmentation
+                ci.ra_reg = (int)(ver == 1 ? e.u8() : e.uleb());     // return address register
+                ci.ok = aug.empty() && e.p <= next;                  // .debug_frame CIEs carry no augmentation
                 ci.ins = e.p;
                 ci.ins_end = next;
                 cies[(uint32_t)(start - sec.data)] = ci;
             } else {
+                if (next - e.p < 8) { c.p = next; continue; }
                 Fde f;
                 f.cie = id;
                 f.lo = e.u32();
@@ -1308,28 +1317,67 @@ public:
 
     // the CFA for the machine's PC and registers
     bool cfa(const Machine &m, uint32_t &out) const {
-        for (size_t i = 0; i < fdes.size(); i++) {
-            const Fde &f = fdes[i];
-            if (m.pc < f.lo || m.pc >= f.hi) continue;
-            std::map<uint32_t, Cie>::const_iterator ci = cies.find(f.cie);
-            if (ci == cies.end() || !ci->second.ok) return false;
-            Rule r;
-            std::vector<Rule> saved;
-            uint32_t loc = f.lo;
-            if (!run(ci->second, ci->second.ins, ci->second.ins_end, m.pc, loc, r, saved)) return false;
-            if (!run(ci->second, f.ins, f.ins_end, m.pc, loc, r, saved)) return false;
-            if (!r.valid) return false;
-            out = (uint32_t)(m.regval(r.reg) + r.off);
-            return true;
+        State st;
+        int ra;
+        if (!state_at(m.pc, st, ra)) return false;
+        out = (uint32_t)(m.regval(st.cfa_reg) + st.cfa_off);
+        return true;
+    }
+
+    // One frame up. `lookup_pc` is the address whose rules apply (the PC itself for the innermost frame; for an
+    // outer frame, the return address minus one, which is still inside the call). On success `caller` holds the
+    // caller's registers with SP = the CFA, `ra` the return address as stored (ARM: the Thumb bit and EXC_RETURN
+    // values included) and `frame_cfa` this frame's CFA.
+    bool unwind(const Machine &m, uint32_t lookup_pc, Machine &caller, uint32_t &ra, uint32_t &frame_cfa) const {
+        State st;
+        int ra_reg;
+        if (!state_at(lookup_pc, st, ra_reg)) return false;
+        uint32_t cfa_v = (uint32_t)(m.regval(st.cfa_reg) + st.cfa_off);
+        caller = m;
+        bool have_ra = false;
+        for (int r = 0; r < MAX_REGS; r++) {
+            const RegRule &rr = st.regs[r];
+            if (r == ra_reg) {
+                if (rr.kind == R_OFFSET) {
+                    uint32_t a = (uint32_t)((int64_t)cfa_v + rr.off), v = 0;
+                    if (!stack_readable(m, a, (uint32_t)m.ra_bytes)) return false;
+                    for (int k = 0; k < m.ra_bytes; k++) {
+                        uint8_t b = m.byte(a + (uint32_t)k);
+                        v = m.ra_big_endian ? (v << 8) | b : v | (uint32_t)b << (8 * k);
+                    }
+                    ra = v * (uint32_t)m.ra_scale;
+                    have_ra = true;
+                } else if (rr.kind == R_REGISTER && rr.reg < m.nregs) {
+                    ra = m.regs[rr.reg] * (uint32_t)m.ra_scale; have_ra = true;
+                } else if (rr.kind == R_SAME && ra_reg < m.nregs) {
+                    ra = m.regs[ra_reg] * (uint32_t)m.ra_scale; have_ra = true;
+                }
+                if (r >= m.nregs) continue;
+            }
+            if (r >= m.nregs) continue;
+            if (rr.kind == R_OFFSET) {
+                uint32_t a = (uint32_t)((int64_t)cfa_v + rr.off), v = 0;
+                if (!stack_readable(m, a, (uint32_t)m.reg_bytes)) return false;
+                for (int k = 0; k < m.reg_bytes; k++) v |= (uint32_t)m.byte(a + (uint32_t)k) << (8 * k);
+                caller.regs[r] = v;
+            } else if (rr.kind == R_VAL_OFFSET) caller.regs[r] = (uint32_t)((int64_t)cfa_v + rr.off);
+            else if (rr.kind == R_REGISTER && rr.reg < m.nregs) caller.regs[r] = m.regs[rr.reg];
         }
-        return false;
+        if (!have_ra) return false;
+        caller.sp = cfa_v;
+        if (m.sp_reg < m.nregs) caller.regs[m.sp_reg] = cfa_v;
+        caller.have_cfa = false;
+        frame_cfa = cfa_v;
+        return true;
     }
 
 private:
     static const uint32_t CIE_ID = 0xFFFFFFFFu;
+    enum { R_SAME = 0, R_UNDEF, R_OFFSET, R_VAL_OFFSET, R_REGISTER };
     struct Cie {
         uint32_t code_align = 1;
         int64_t data_align = 1;
+        int ra_reg = 0;
         bool ok = false;
         const uint8_t *ins = 0, *ins_end = 0;
     };
@@ -1337,25 +1385,63 @@ private:
         uint32_t cie, lo, hi;
         const uint8_t *ins, *ins_end;
     };
-    struct Rule {
-        bool valid = false;
+    struct RegRule {
+        uint8_t kind = R_SAME;
         int reg = 0;
         int64_t off = 0;
     };
+    struct State {
+        bool valid = false;
+        int cfa_reg = 0;
+        int64_t cfa_off = 0;
+        RegRule regs[MAX_REGS];
+    };
+    static const size_t MAX_SAVED_STATES = 16;   // remember_state nesting kept (deeper ones are dropped)
     std::map<uint32_t, Cie> cies;   // by section offset
     std::vector<Fde> fdes;
 
+    static bool stack_readable(const Machine &m, uint32_t a, uint32_t n) {
+        return m.mem_hi == 0 || m.readable(a, n);
+    }
+
+    bool state_at(uint32_t pc, State &st, int &ra_reg) const {
+        for (size_t i = 0; i < fdes.size(); i++) {
+            const Fde &f = fdes[i];
+            if (pc < f.lo || pc >= f.hi) continue;
+            std::map<uint32_t, Cie>::const_iterator ci = cies.find(f.cie);
+            if (ci == cies.end() || !ci->second.ok) return false;
+            std::vector<State> saved;
+            uint32_t loc = f.lo;
+            State init;
+            if (!run(ci->second, ci->second.ins, ci->second.ins_end, 0xFFFFFFFFu, loc, init, init, saved)) return false;
+            loc = f.lo;
+            st = init;
+            if (!run(ci->second, f.ins, f.ins_end, pc, loc, st, init, saved)) return false;
+            ra_reg = ci->second.ra_reg;
+            return st.valid;
+        }
+        return false;
+    }
+
+    static RegRule *rule(State &s, uint64_t r) { return r < (uint64_t)MAX_REGS ? &s.regs[r] : 0; }
+
     // runs instructions until the location passes pc; false on what cannot be followed
-    static bool run(const Cie &ci, const uint8_t *p, const uint8_t *end, uint32_t pc, uint32_t &loc, Rule &r,
-                    std::vector<Rule> &saved) {
+    static bool run(const Cie &ci, const uint8_t *p, const uint8_t *end, uint32_t pc, uint32_t &loc, State &st,
+                    const State &init, std::vector<State> &saved) {
         Cursor c = {p, end};
         while (c.p < c.end) {
             uint8_t op = c.u8(), hi = op & 0xC0, lo = op & 0x3F;
             uint32_t adv = 0;
+            RegRule *rr;
             if (hi == 0x40) adv = lo;                                // DW_CFA_advance_loc
-            else if (hi == 0x80) { c.uleb(); continue; }             // DW_CFA_offset
-            else if (hi == 0xC0) continue;                           // DW_CFA_restore
-            else switch (op) {
+            else if (hi == 0x80) {                                   // DW_CFA_offset
+                int64_t o = (int64_t)c.uleb() * ci.data_align;
+                if ((rr = rule(st, lo)) != 0) { rr->kind = R_OFFSET; rr->off = o; }
+                continue;
+            } else if (hi == 0xC0) {                                 // DW_CFA_restore
+                if ((rr = rule(st, lo)) != 0) *rr = init.regs[lo];
+                continue;
+            } else switch (op) {
             case 0x00: continue;                                     // nop
             case 0x01: {                                             // set_loc
                 uint32_t a = c.u32();
@@ -1366,23 +1452,56 @@ private:
             case 0x02: adv = c.u8(); break;                          // advance_loc1
             case 0x03: adv = c.u16(); break;                         // advance_loc2
             case 0x04: adv = c.u32(); break;                         // advance_loc4
-            case 0x05: c.uleb(); c.uleb(); continue;                 // offset_extended
-            case 0x06: case 0x07: case 0x08: c.uleb(); continue;     // restore_extended, undefined, same_value
-            case 0x09: c.uleb(); c.uleb(); continue;                 // register
-            case 0x0A: saved.push_back(r); continue;                 // remember_state
-            case 0x0B: if (!saved.empty()) { r = saved.back(); saved.pop_back(); } continue; // restore_state
-            case 0x0C: r.valid = true; r.reg = (int)c.uleb(); r.off = (int64_t)c.uleb(); continue; // def_cfa
-            case 0x0D: r.reg = (int)c.uleb(); continue;              // def_cfa_register
-            case 0x0E: r.off = (int64_t)c.uleb(); continue;          // def_cfa_offset
+            case 0x05: {                                             // offset_extended
+                uint64_t r = c.uleb();
+                int64_t o = (int64_t)c.uleb() * ci.data_align;
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_OFFSET; rr->off = o; }
+                continue;
+            }
+            case 0x06: { uint64_t r = c.uleb(); if ((rr = rule(st, r)) != 0) *rr = init.regs[r]; continue; } // restore_extended
+            case 0x07: { uint64_t r = c.uleb(); if ((rr = rule(st, r)) != 0) rr->kind = R_UNDEF; continue; } // undefined
+            case 0x08: { uint64_t r = c.uleb(); if ((rr = rule(st, r)) != 0) rr->kind = R_SAME; continue; }  // same_value
+            case 0x09: {                                             // register
+                uint64_t r = c.uleb(), r2 = c.uleb();
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_REGISTER; rr->reg = r2 < (uint64_t)MAX_REGS ? (int)r2 : 0; }
+                continue;
+            }
+            case 0x0A: if (saved.size() < MAX_SAVED_STATES) saved.push_back(st); continue;   // remember_state
+            case 0x0B: if (!saved.empty()) { State keep = st; st = saved.back(); saved.pop_back();  // restore_state:
+                                             st.valid = keep.valid || st.valid; } continue;      // the registers' rules
+            case 0x0C: st.valid = true; st.cfa_reg = (int)clamp_reg(c.uleb()); st.cfa_off = (int64_t)c.uleb(); continue; // def_cfa
+            case 0x0D: st.cfa_reg = (int)clamp_reg(c.uleb()); continue;                         // def_cfa_register
+            case 0x0E: st.cfa_off = (int64_t)c.uleb(); continue;                                // def_cfa_offset
             case 0x0F: return false;                                 // def_cfa_expression
-            case 0x10: case 0x16: c.uleb(); c.skip(c.uleb()); continue; // expression, val_expression
-            case 0x11: c.uleb(); c.sleb(); continue;                 // offset_extended_sf
-            case 0x12: r.valid = true; r.reg = (int)c.uleb(); r.off = c.sleb() * ci.data_align; continue; // def_cfa_sf
-            case 0x13: r.off = c.sleb() * ci.data_align; continue;   // def_cfa_offset_sf
-            case 0x14: c.uleb(); c.uleb(); continue;                 // val_offset
-            case 0x15: c.uleb(); c.sleb(); continue;                 // val_offset_sf
+            case 0x10: case 0x16: { uint64_t r = c.uleb(); c.skip(c.uleb());                   // expression, val_expression
+                                    if ((rr = rule(st, r)) != 0) rr->kind = R_UNDEF; continue; }
+            case 0x11: {                                             // offset_extended_sf
+                uint64_t r = c.uleb();
+                int64_t o = c.sleb() * ci.data_align;
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_OFFSET; rr->off = o; }
+                continue;
+            }
+            case 0x12: st.valid = true; st.cfa_reg = (int)clamp_reg(c.uleb()); st.cfa_off = c.sleb() * ci.data_align; continue; // def_cfa_sf
+            case 0x13: st.cfa_off = c.sleb() * ci.data_align; continue;   // def_cfa_offset_sf
+            case 0x14: {                                             // val_offset
+                uint64_t r = c.uleb();
+                int64_t o = (int64_t)c.uleb() * ci.data_align;
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_VAL_OFFSET; rr->off = o; }
+                continue;
+            }
+            case 0x15: {                                             // val_offset_sf
+                uint64_t r = c.uleb();
+                int64_t o = c.sleb() * ci.data_align;
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_VAL_OFFSET; rr->off = o; }
+                continue;
+            }
             case 0x2E: c.uleb(); continue;                           // GNU_args_size
-            case 0x2F: c.uleb(); c.uleb(); continue;                 // GNU_negative_offset_extended
+            case 0x2F: {                                             // GNU_negative_offset_extended
+                uint64_t r = c.uleb();
+                int64_t o = -(int64_t)c.uleb() * ci.data_align;
+                if ((rr = rule(st, r)) != 0) { rr->kind = R_OFFSET; rr->off = o; }
+                continue;
+            }
             default: return false;
             }
             uint64_t nl = (uint64_t)loc + (uint64_t)adv * ci.code_align;
@@ -1391,6 +1510,7 @@ private:
         }
         return true;
     }
+    static uint64_t clamp_reg(uint64_t r) { return r < (uint64_t)MAX_REGS ? r : 0; }
 };
 
 }  // namespace dwarf

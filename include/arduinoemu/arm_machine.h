@@ -61,6 +61,7 @@ public:
     // ---- Machine
     void step() override;
     void run_until(uint64_t target) override;
+    void halt() override { paused = true; cpu.break_hit = true; }   // break_hit ends the core's run loop
     uint32_t pc_addr() const override { return cpu.r[15]; }
     uint32_t sp_addr() const override { return cpu.r[13]; }
     bool is_sleeping() const override { return cpu.sleeping; }
@@ -79,6 +80,12 @@ public:
     std::string cpu_flags_text() const override;
     int disasm(uint32_t addr, std::string &out, SymbolFn sym = 0, void *ctx = 0) const override;
     void dwarf_state(dwarf::Machine &dm) const override;
+    int reg_count() const override { return ARM_REG_COUNT; }
+    RegInfo reg_info(int i) const override;
+    uint32_t reg(int i) const override;
+    void set_reg(int i, uint32_t v) override;
+    enum { ARM_REG_SP = 13, ARM_REG_LR = 14, ARM_REG_PC = 15, ARM_REG_XPSR = 16, ARM_REG_MSP, ARM_REG_PSP, ARM_REG_PRIMASK,
+           ARM_REG_BASEPRI, ARM_REG_FAULTMASK, ARM_REG_CONTROL, ARM_REG_COUNT };
 
     // ---- arm::Bus
     void ram_watch(uint32_t addr) override { if (on_watch) on_watch(watch_ctx, addr); }

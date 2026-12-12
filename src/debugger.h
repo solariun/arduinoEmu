@@ -1,6 +1,7 @@
 // arduinoEmu - the debugger: the terminal user interface (built from Graphicx widgets only), the input, the
-// real-time pacing loop, and the headless and serial-only modes. It drives any arduinoemu::Machine (AVR or ARM
-// boards) through the library's API. Header-only, included by one translation unit per program.
+// real-time pacing loop, and the headless and serial-only modes. It drives an arduinoemu::Session (the library's
+// debugging core: machine, symbols, breakpoints, run control, variables), the same one edb drives, so both get
+// every change made there. Header-only, included by one translation unit per program.
 //
 // Screen (normal):
 //   menu bar + status line
@@ -18,6 +19,9 @@
 #include "arduinoemu/debug_info.h"
 #include "arduinoemu/dwarf.h"
 #include "arduinoemu/machine.h"
+#include "arduinoemu/commands.h"
+#include "arduinoemu/gdb_server.h"
+#include "arduinoemu/session.h"
 #include "watch.h"
 
 #include <set>
@@ -97,6 +101,7 @@ static const HPin BOT_HDR[15] = {{"D13", 13}, {"3V3", -3}, {"REF", -4}, {"A0", 1
 
 static const double SPEEDS[] = {0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.25, 0.5, 1, 2, 4, 10, 0};
 static const int NSPEEDS = sizeof SPEEDS / sizeof SPEEDS[0];
+static const char *const DEFAULT_GDB_ADDR = "127.0.0.1:3333";   // the GDB server's address unless --gdb gives one
 
 // The Board menu, in menu order: one row per board (B7)
 struct BoardMenuRow { Board board; const char *id, *label; };
@@ -110,18 +115,21 @@ static_assert(sizeof(BOARD_MENU) / sizeof(BOARD_MENU[0]) == NUM_BOARDS, "every b
 
 class Debugger {
 public:
-    std::unique_ptr<Machine> m;
-    double user_freq = 0;              // --freq: the AVR boards' clock (0: the board's own)
-    Options mopts;                     // --ram / --flash (ATmega328P tests)
-    DebugInfo dbg;
+    Session S;                         // the debugging core (machine, symbols, breakpoints, run control)
+    std::unique_ptr<Machine> &m;       // S.m: switch_board() replaces the machine, never this reference
+    DebugInfo &dbg;
+    std::string &fw_path;
+    int &fw_size;
+    std::vector<std::string> &src_dirs;
     Watches watches;
+    Commands cmds{S};                  // gdb's "monitor" commands, the same interpreter as edb's
+    std::unique_ptr<GdbServer> gdb;    // --gdb / Run > GDB server: a gdb client drives this same session
+    std::string gdb_addr = DEFAULT_GDB_ADDR;
+    std::string gdb_status;
     scope::ValueLog adclog[16];
-    std::string fw_path;
-    int fw_size = 0;
     bool quit = false;
     int speed_i = 9; // x1
     int sel = 13;    // the selected pin row (0..21: D0..A5, then A6 and A7)
-    std::vector<std::string> bp_specs, src_dirs;
     bool show_source = true;
     bool show_internal = false; // 'a': also show Arduino/toolchain code in the SOURCE panel
     // 's': a tap steps one instruction; holding it runs. A terminal sends no key-release, so holding is seen
@@ -193,7 +201,6 @@ public:
     std::map<std::string, std::string> loc_prev;  // node key -> value shown last time
     std::map<std::string, double> loc_changed;    // node key -> when its value last changed
     std::map<std::string, std::string> loc_watch; // node key -> watch spec (Enter)
-    std::vector<uint8_t> user_global;             // per dbg.vars.globals: named in user source
     ui::TextView serialV;
     ui::TextInput serialIn;
     ui::Button bExpand, bRun, bSingle, bTrig, bMode, bPos, bSlower, bTdiv, bFaster, bCursors, bFft, bAll, bWatch;
@@ -205,11 +212,12 @@ public:
     std::vector<int> glob_index; // globT row -> dbg.objs index
 
     explicit Debugger(Board b = BOARD_NANO, const Options &o = Options())
-        : m(create_machine(b, o)), mopts(o), app(gfx::theme("cyan")), serialV("", ui::Border::None), serialIn("i: type to the serial port") {
-        user_freq = o.f_cpu;
+        : S(b, o), m(S.m), dbg(S.dbg), fw_path(S.fw_path), fw_size(S.fw_size), src_dirs(S.src_dirs), app(gfx::theme("cyan")),
+          serialV("", ui::Border::None), serialIn("i: type to the serial port") {
+        m->paused = false;
         build();
         for (int i = 0; i < MAX_ADC; i++) adclog[i].push(0, m->adc_volts(i));
-        watches.attach(*m);
+        watches.attach(S);
     }
     Debugger(const Debugger &) = delete;
     Debugger &operator=(const Debugger &) = delete;
@@ -229,15 +237,14 @@ public:
         wf.clear();
     }
     bool load(const std::string &path) {
-        std::string err;
-        int size = 0;
-        if (!m->load(path, err, size)) { set_msg("load failed: " + err, ui::Tone::Bad); return false; }
-        fw_path = path;
-        fw_size = size;
-        m->reset(true);
+        std::string err, info_s;
+        const std::string p = path;   // (path may be fw_path itself, which S.load() assigns)
+        if (!S.load(p, err, &info_s)) { set_msg("load failed: " + err, ui::Tone::Bad); return false; }
         m->paused = false;
         serialV.clear();
-        std::string info_s = load_symbols(path);
+        loc_prev.clear();
+        loc_changed.clear();
+        last_row = -1;
         // watches by name follow the new symbols; ones that no longer resolve are dropped
         std::vector<Watch> keep;
         for (size_t i = 0; i < watches.list.size(); i++) {
@@ -250,20 +257,21 @@ public:
         watches.list = keep;
         reset_logs();
         relayout(); // the SOURCE panel shows when the firmware has line information
-        int built = elf_board(path);
+        int built = elf_board(p);
         if (built >= 0 && built != m->board.id)
-            set_msg(strf("%s was built for the %s: Board menu (or --mcu) to switch", base_name(path).c_str(), BOARDS[built].board_name), ui::Tone::Warn);
-        else set_msg(strf("loaded %s (%d bytes) on the %s%s", path.c_str(), size, m->board.chip_name, info_s.c_str()));
+            set_msg(strf("%s was built for the %s: Board menu (or --mcu) to switch", base_name(p).c_str(), BOARDS[built].board_name), ui::Tone::Warn);
+        else set_msg(strf("loaded %s (%d bytes) on the %s%s", p.c_str(), fw_size, m->board.chip_name, info_s.c_str()));
         return true;
     }
     // Switches the emulated chip (Board menu): a fresh machine, the firmware reloaded on it.
     void switch_board(Board b) {
         if (b == m->board.id) return;
-        Options o = b == BOARD_NANO ? mopts : Options();        // --ram / --flash are for the ATmega328P
-        o.f_cpu = BOARDS[b].arch == ARCH_AVR ? user_freq : 0;   // --freq is for the AVR boards
-        m = create_machine(b, o);
+        if (gdb) gdb->disconnect();   // the client's registers and memory map are the old board's
+        std::string err;
+        S.switch_board(b, err, false);
+        m->paused = false;
         watches.list.clear();
-        watches.attach(*m);
+        watches.attach(S);
         sel = std::min(sel, pin_rows() - 1);
         selc = ChanRef{CH_PIN, std::min(13, m->board.npins - 1)};
         pinsT.selected = sel;
@@ -271,87 +279,16 @@ public:
         if (!fw_path.empty()) load(fw_path);
         else { relayout(); set_msg(strf("board: %s", board_title().c_str())); }
     }
-    static bool is_elf(const std::string &p) {
-        FILE *f = fopen(p.c_str(), "rb");
-        char h[4] = {0, 0, 0, 0};
-        if (f) { size_t n = fread(h, 1, 4, f); (void)n; fclose(f); }
-        return !memcmp(h, "\x7f" "ELF", 4);
-    }
-    // symbols/lines from the .elf itself, or from a sibling .elf of a .hex/.bin
-    std::string load_symbols(const std::string &path) {
-        m->user_map = 0;
-        user_global.clear();
-        loc_prev.clear();
-        loc_changed.clear();
-        dbg.clear();
-        last_row = -1;
-        std::string ep = path;
-        if (!is_elf(ep)) {
-            size_t dot = path.rfind('.');
-            ep = (dot == std::string::npos ? path : path.substr(0, dot)) + ".elf";
-            if (!file_exists(ep) || !is_elf(ep)) ep.clear();
-        }
-        std::string inf;
-        if (!ep.empty()) {
-            std::string err;
-            if (dbg.load(ep, err, m->board.flash_base, m->flash_size, m->ram_start, m->ram_end))
-                inf = strf(", %zu symbols, %zu lines%s", dbg.funcs.size() + dbg.objs.size(), dbg.rows.size(),
-                           ep != path ? strf(" from %s", base_name(ep).c_str()).c_str() : "");
-            else inf = ", no debug info: " + err;
-        }
-        if (!dbg.user_word.empty()) m->user_map = &dbg.user_word[0];
-        dbg.search = src_dirs;
-        dbg.search.push_back(dir_name(path));
-        apply_breakpoints();
-        return inf;
-    }
-    int cur_file() const {
-        int r = dbg.row_at(m->pc_addr());
-        if (r < 0) r = last_row;
-        return r >= 0 ? dbg.rows[r].file : -1;
-    }
-    std::string apply_breakpoints() {
-        m->clear_bps();
-        std::string errs;
-        for (size_t i = 0; i < bp_specs.size(); i++) {
-            uint32_t a;
-            std::string e;
-            if (dbg.resolve(bp_specs[i], cur_file(), a, e)) m->set_bp(a & ~1u, true);
-            else errs += (errs.empty() ? "" : "; ") + e;
-        }
-        return errs;
-    }
     int bp_count() const { int n = 0; for (size_t i = 0; i < m->bp.size(); i++) n += m->bp[i]; return n; }
     // code addresses as the CODE panel prints them: 4 hex digits on the AVR boards, 8 on the ARM boards
     const char *addr_fmt() const { return m->board.arch == ARCH_ARM ? "0x%08X" : "0x%04X"; }
     void toggle_breakpoint(const std::string &spec) {
-        uint32_t a;
-        std::string e;
-        if (!dbg.resolve(spec, cur_file(), a, e)) { set_msg("breakpoint: " + e, ui::Tone::Bad); return; }
-        uint32_t w = a & ~1u;
-        if (m->has_bp(w)) { // remove every spec that lands on this address
-            std::vector<std::string> keep;
-            for (size_t i = 0; i < bp_specs.size(); i++) {
-                uint32_t b2;
-                std::string e2;
-                if (!(dbg.resolve(bp_specs[i], cur_file(), b2, e2) && (b2 & ~1u) == w)) keep.push_back(bp_specs[i]);
-            }
-            bp_specs = keep;
-            m->set_bp(w, false);
-            set_msg("breakpoint removed at " + strf(addr_fmt(), w));
-        } else {
-            // store file:line specs with the file name so they survive a change of current file
-            std::string sp = spec;
-            if (spec.find_first_not_of("0123456789") == std::string::npos && cur_file() >= 0)
-                sp = base_name(dbg.files[cur_file()]) + ":" + spec;
-            bp_specs.push_back(sp);
-            m->set_bp(w, true);
-            std::string at = dbg.where(w), ln = dbg.loc(dbg.row_at(w));
-            set_msg("breakpoint at " + strf(addr_fmt(), w) + strf(" %s %s", at.c_str(), ln.c_str()));
-        }
+        std::string msg;
+        S.toggle_breakpoint(spec, msg);
+        set_msg(msg, msg.compare(0, 11, "breakpoint:") == 0 ? ui::Tone::Bad : ui::Tone::Normal);
     }
     void restart() {
-        m->reset(true);
+        S.restart();
         m->paused = false;
         reset_logs();
         set_msg("restarted (hard reset)");
@@ -438,7 +375,7 @@ public:
     // ===================================================================== UI
     void build() {
         ui::Actions &A = app.actions();
-        A.add("run", "Run / pause", [this]() { m->paused = !m->paused; }).key(' ', "Space").group("Run")
+        A.add("run", "Run / pause", [this]() { toggle_run(); }).key(' ', "Space").group("Run")
             .label([this]() { return std::string(m->paused ? "Run" : "Pause"); });
         A.add("step", "Step (hold: run slowly)", [this]() { key_s(); }).key('s').key('n').group("Run");
         A.add("restart", "Restart (hard reset)", [this]() { restart(); }).key('r').key('R').group("Run");
@@ -450,10 +387,16 @@ public:
         }).key('f').group("File");
         A.add("break", "Toggle breakpoint...", [this]() {
             app.ask("Breakpoint", "function | file:line | line | 0xADDR (empty clears all):", "", [this](const std::string &s) {
-                if (s.empty()) { bp_specs.clear(); apply_breakpoints(); set_msg("all breakpoints cleared"); }
+                if (s.empty()) { S.clear_breakpoints(); set_msg("all breakpoints cleared"); }
                 else toggle_breakpoint(s);
             });
         }).key('b').group("Run");
+        A.add("gdb", "GDB server...", [this]() {
+            if (gdb) { stop_gdb(); return; }
+            app.ask("GDB server", "[HOST:]PORT (127.0.0.1 unless a host is given):", gdb_addr, [this](const std::string &a) {
+                if (!a.empty()) start_gdb(a);
+            });
+        }).key('G').group("Run").checked([this]() { return gdb != nullptr; });
         A.add("faster", "Faster", [this]() { if (speed_i < NSPEEDS - 1) speed_i++; }).key('+').key('=').group("Run");
         A.add("slower", "Slower", [this]() { if (speed_i > 0) speed_i--; }).key('-').key('_').group("Run");
         A.add("source", "Source panel", [this]() { show_source = !show_source; relayout(); }).key('v').group("View")
@@ -503,7 +446,7 @@ public:
 
         menu.bar = true;
         menu.menu("File", std::vector<std::string>{"open", "reload", "restart", "-", "quit"})
-            .menu("Run", std::vector<std::string>{"run", "step", "break", "-", "faster", "slower"})
+            .menu("Run", std::vector<std::string>{"run", "step", "break", "-", "faster", "slower", "-", "gdb"})
             .menu("View", std::vector<std::string>{"source", "internal", "-", "serial", "clear"})
             .menu("Board", [this](ui::Menu &bm) {
                 std::vector<std::string> ids;
@@ -642,7 +585,7 @@ public:
     // Space runs / pauses everywhere but in a text field or a dialog; 's' keeps its hold timing.
     bool filter(const ui::Event &e) {
         if (e.type != gfx::terminal::EventType::Key || app.popupOpen() || app.focused() == &serialIn) return false;
-        if (e.isChar(' ')) { m->paused = !m->paused; return true; }
+        if (e.isChar(' ')) { toggle_run(); return true; }
         ui::Widget *f = app.focused();
         if (e.key == gfx::terminal::KeyLeft || e.key == gfx::terminal::KeyRight) {
             int dir = e.key == gfx::terminal::KeyRight ? 1 : -1;
@@ -1161,72 +1104,25 @@ public:
     }
 
     // ---------------------------------------------------------------- locals
-    // Which DWARF globals are the sketch's own: named somewhere in a user source file (cached per load).
-    void classify_globals() {
-        const dwarf::Info &V = dbg.vars;
-        user_global.assign(V.globals.size(), 0);
-        std::set<std::string> words;
-        for (size_t f = 0; f < dbg.files.size(); f++) {
-            if (!dbg.file_user[f]) continue;
-            std::string path;
-            const std::vector<std::string> *lines = dbg.source((int)f, path);
-            if (!lines) continue;
-            for (size_t l = 0; l < lines->size(); l++) {
-                const std::string &t = (*lines)[l];
-                for (size_t i = 0; i < t.size();) {
-                    if (isalpha((unsigned char)t[i]) || t[i] == '_') {
-                        size_t j = i;
-                        while (j < t.size() && (isalnum((unsigned char)t[j]) || t[j] == '_')) j++;
-                        words.insert(t.substr(i, j - i));
-                        i = j;
-                    } else i++;
-                }
-            }
-        }
-        for (size_t i = 0; i < V.globals.size(); i++) user_global[i] = words.count(V.globals[i].name) != 0;
-    }
-    dwarf::Machine dmachine() const {
-        dwarf::Machine M;
-        m->dwarf_state(M);
-        M.have_cfa = dbg.frames.cfa(M, M.cfa);    // the call frame address (.debug_frame), ARM frame bases need it
-        return M;
-    }
     // One variable (and, when expanded, its members / elements) under `parent`.
-    // known: per byte of `bytes`, 0 where the location gave nothing (empty: all known)
-    void loc_node(ui::TreeNode &parent, const std::string &key, const std::string &name, int type, const std::vector<uint8_t> &bytes,
-                  bool ok, const std::string &why, const std::string &where, double now_t, int depth = 0,
-                  const std::vector<uint8_t> &known = std::vector<uint8_t>()) {
-        dwarf::Info &V = dbg.vars;
-        dwarf::Machine M = dmachine();
-        uint32_t n = V.size_of(type);
-        const uint8_t *km = known.empty() ? 0 : &known[0];
-        std::string val = ok ? V.format(type, bytes.empty() ? 0 : &bytes[0], (uint32_t)bytes.size(), M, 0, km) : "<" + why + ">";
+    void loc_node(ui::TreeNode &parent, const VarItem &v, double now_t, int depth = 0) {
+        std::string val = S.value_text(v);
+        const std::string &key = v.key;
         std::map<std::string, std::string>::iterator pv = loc_prev.find(key);
         if (pv != loc_prev.end() && pv->second != val) loc_changed[key] = now_t;
         loc_prev[key] = val;
         bool fresh = loc_changed.count(key) && now_t - loc_changed[key] < 1.0;
-        std::string label = name + " = " + val + "   " + V.type_name(type) + (where.empty() ? "" : "  @" + where);
+        std::string label = v.name + " = " + val + "   " + S.type_text(v) + (v.bit_size ? strf(" : %d", v.bit_size) : "") +
+                            (v.where.empty() ? "" : "  @" + v.where);
         ui::TreeNode &node = parent.add(label, 0, key);
-        if (!ok) node.setColor(gfx::hex(KCOL[K_DIM]));
+        if (v.bit_size) return;
+        if (!v.ok) node.setColor(gfx::hex(KCOL[K_DIM]));
         else if (fresh) node.setColor(gfx::hex(0xffb000));
-        if (!ok || !V.aggregate(type) || depth > 6) return;
+        if (!S.expandable(v) || depth > 6) return;
         node.expanded = loc_open.count(key) != 0;
         if (!node.expanded) { node.add("…", 0, key + "/…"); return; }
-        std::vector<dwarf::Info::Child> kids = V.children(type, n);
-        for (size_t i = 0; i < kids.size(); i++) {
-            const dwarf::Info::Child &c = kids[i];
-            uint32_t cs = V.size_of(c.type);
-            std::vector<uint8_t> sub, subk;
-            if (c.offset < bytes.size()) sub.assign(bytes.begin() + c.offset, bytes.begin() + std::min<size_t>(bytes.size(), c.offset + cs));
-            if (c.offset < known.size()) subk.assign(known.begin() + c.offset, known.begin() + std::min<size_t>(known.size(), c.offset + cs));
-            bool have = dwarf::Info::known_range(km, (uint32_t)bytes.size(), c.offset, std::max<uint32_t>(1, cs));
-            if (c.member && c.member->bit_size) {
-                std::string v = V.member_value(*c.member, &bytes[0], (uint32_t)bytes.size(), M, 1);
-                node.add(c.name + " = " + v + "   " + V.type_name(c.type) + strf(" : %d", c.member->bit_size), 0, key + "/" + c.name);
-                continue;
-            }
-            loc_node(node, key + "/" + c.name, c.name, c.type, sub, have, "optimized out", "", now_t, depth + 1, subk);
-        }
+        std::vector<VarItem> kids = S.children(v);
+        for (size_t i = 0; i < kids.size(); i++) loc_node(node, kids[i], now_t, depth + 1);
     }
     void update_locals() {
         dwarf::Info &V = dbg.vars;
@@ -1239,80 +1135,31 @@ public:
             localsT.root.leaf(dbg.loaded() ? "(no DWARF variables: build the .elf with -g)" : "(no .elf loaded: locals need its debug information)");
             return;
         }
-        if (user_global.size() != V.globals.size()) classify_globals();
-        dwarf::Machine M = dmachine();
-        uint32_t pc = m->pc_addr();
-        std::vector<int> chain = V.scope_at(pc);
-        int fn = V.function_of(chain);
-        std::string fname;
-        std::set<std::string> in_chain;  // functions (inlined ones too) whose statics are in scope
-        if (chain.empty()) {
+        std::vector<VarGroup> groups = S.scopes(0, loc_open.count("core") != 0);
+        bool any_fn = false;
+        for (size_t i = 0; i < groups.size(); i++) any_fn = any_fn || groups[i].kind == VarGroup::FUNCTION || groups[i].kind == VarGroup::INLINED;
+        if (!any_fn) {
+            uint32_t pc = m->pc_addr();
             std::string w = dbg.where(pc);
             localsT.root.leaf("(" + strf(addr_fmt(), pc) + strf(" %s: no variable information here)", w.c_str())).setColor(gfx::hex(KCOL[K_DIM]));
-        } else {
-            // one group per function or inlined function, innermost first; the lexical blocks inside
-            // one merge into its group (their variables first: they are the innermost)
-            std::vector<int> pending;  // scope indexes whose variables go into the next group
-            for (size_t ci = 0; ci < chain.size(); ci++) {
-                const dwarf::Scope &sc = V.scopes[chain[ci]];
-                pending.push_back(chain[ci]);
-                if (sc.kind == dwarf::Scope::BLOCK && ci + 1 < chain.size()) continue;
-                std::string title = (sc.name.empty() ? std::string("?") : sc.name) + "()";
-                if (sc.kind == dwarf::Scope::INLINED) title += sc.call_line ? strf("  inlined at line %u", sc.call_line) : "  inlined";
-                std::string gk = strf("f:%s:%zu", sc.name.c_str(), ci);
-                ui::TreeNode &grp = localsT.root.add(title, 0, gk);
-                grp.expanded = !loc_open.count("closed:" + gk);
-                grp.setColor(gfx::hex(0x5fd7ff));
-                for (size_t pi = 0; pi < pending.size(); pi++) {
-                    const dwarf::Scope &vs = V.scopes[pending[pi]];
-                    for (int pass = 0; pass < 2; pass++)  // parameters first
-                        for (size_t k = 0; k < vs.vars.size(); k++) {
-                            const dwarf::Var &v = vs.vars[k];
-                            if (v.param != (pass == 0) || v.artificial || v.name.empty() || v.name.compare(0, 2, "__") == 0) continue;
-                            dwarf::Location L = V.locate(v, fn, pc, M);
-                            std::vector<uint8_t> b, known;
-                            uint32_t n = V.size_of(v.type);
-                            bool ok = dwarf::Info::read_bytes(L, n ? n : 1, M, b, &known);
-                            std::string where;
-                            if (L.memory()) where = strf("%04X", L.pieces[0].addr);
-                            else if (ok && L.pieces[0].kind == dwarf::Piece::REG) where = strf("r%u", L.pieces[0].addr);
-                            loc_node(grp, strf("v:%d:%s", pending[pi], v.name.c_str()), v.name, v.type, b, ok,
-                                     L.error.empty() ? "unavailable" : L.error, where, now_t, 0, known);
-                        }
-                }
-                pending.clear();
-                if (!grp.hasChildren()) grp.label += "   (no locals)";
-                if (sc.kind != dwarf::Scope::BLOCK && fname.empty()) fname = sc.name; // innermost function (inlined or not)
-                in_chain.insert(sc.name);
-            }
         }
-        // statics of the current function, then the sketch's globals, then the rest (closed)
-        ui::TreeNode *st = 0, *gl = 0, *core = 0;
-        for (size_t i = 0; i < V.globals.size(); i++) {
-            const dwarf::Global &g = V.globals[i];
-            if (g.addr < m->ram_start || g.addr >= m->ram_end) continue;
-            ui::TreeNode *into;
-            if (!g.owner.empty()) {
-                if (!in_chain.count(g.owner)) continue;
-                if (!st) { st = &localsT.root.add("statics", 0, "statics"); st->expanded = !loc_open.count("closed:statics"); st->setColor(gfx::hex(0x5fd7ff)); }
-                into = st;
-            } else if (user_global[i]) {
-                if (!gl) { gl = &localsT.root.add("globals", 0, "globals"); gl->expanded = !loc_open.count("closed:globals"); gl->setColor(gfx::hex(0x5fd7ff)); }
-                into = gl;
+        for (size_t gi = 0; gi < groups.size(); gi++) {
+            const VarGroup &g = groups[gi];
+            ui::TreeNode &grp = localsT.root.add(g.title, 0, g.key);
+            if (g.kind == VarGroup::CORE) {
+                grp.expanded = loc_open.count("core") != 0;
+                grp.setColor(gfx::hex(KCOL[K_DIM]));
+                if (!grp.expanded) { grp.add("…", 0, "core/…"); continue; }
             } else {
-                if (!core) { core = &localsT.root.add("Arduino core / library globals", 0, "core"); core->expanded = loc_open.count("core") != 0; core->setColor(gfx::hex(KCOL[K_DIM])); }
-                into = core;
-                if (!core->expanded) { if (!core->hasChildren()) core->add("…", 0, "core/…"); continue; }
+                grp.expanded = !loc_open.count("closed:" + g.key);
+                grp.setColor(gfx::hex(0x5fd7ff));
             }
-            uint32_t n = V.size_of(g.type);
-            std::vector<uint8_t> b;
-            for (uint32_t k = 0; k < (n ? n : 1) && g.addr + k < m->ram_end; k++) b.push_back(m->peek(g.addr + k));
-            std::string key = strf("g:%s:%s", g.owner.c_str(), g.name.c_str());
-            loc_node(*into, key, g.owner.empty() ? g.name : g.owner + "()::" + g.name, g.type, b, true, "",
-                     strf(m->board.arch == ARCH_ARM ? "%08X" : "%04X", g.addr), now_t);
-            loc_watch[key] = g.name;
+            for (size_t k = 0; k < g.vars.size(); k++) {
+                loc_node(grp, g.vars[k], now_t);
+                if (g.kind == VarGroup::STATICS || g.kind == VarGroup::GLOBALS || g.kind == VarGroup::CORE) loc_watch[g.vars[k].key] = g.vars[k].ident;
+            }
+            if ((g.kind == VarGroup::FUNCTION || g.kind == VarGroup::INLINED) && !grp.hasChildren()) grp.label += "   (no locals)";
         }
-        if (core) core->label = strf("Arduino core / library globals (%d)", (int)std::count_if(V.globals.begin(), V.globals.end(), [](const dwarf::Global &g) { return g.owner.empty(); }));
         if (!selkey.empty()) { ui::TreeNode *n = localsT.root.find(selkey); if (n) localsT.select(n); }
     }
 
@@ -1335,47 +1182,8 @@ public:
 
     // ------------------------------------------------------------ memory
     enum { M_FREE, M_PEAK, M_DATA, M_BSS, M_HEAP, M_STACK };
-    struct MemInfo {
-        int sram, data, bss, heap, stack, peak, used, avail;
-        uint32_t data_lo, data_hi, bss_lo, bss_hi, heap_lo, heap_hi, sp;
-        bool symbols;
-    };
-    MemInfo mem_info() const {
-        MemInfo r;
-        memset(&r, 0, sizeof r);
-        uint32_t lo = m->ram_start, hi = m->ram_end;
-        r.sram = (int)(hi - lo);
-        r.sp = m->sp_addr();
-        // the stack: from the top of SRAM down to SP (AVR: SP points at the next free byte, ARM: at the last pushed)
-        uint32_t top = m->board.arch == ARCH_ARM ? hi : hi - 1;
-        r.stack = r.sp < hi ? (int)(top - r.sp) : 0;
-        r.peak = m->min_sp_addr() < hi ? (int)(top - m->min_sp_addr()) : 0;
-        std::map<std::string, DebugInfo::Region>::const_iterator d = dbg.ram_sec.find(".data"),
-            b = dbg.ram_sec.find(".bss"), n = dbg.ram_sec.find(".noinit");
-        r.symbols = d != dbg.ram_sec.end() || b != dbg.ram_sec.end();
-        if (r.symbols) {
-            if (d != dbg.ram_sec.end()) { r.data_lo = d->second.start; r.data_hi = d->second.start + d->second.size; }
-            r.bss_lo = r.bss_hi = r.data_hi;
-            if (b != dbg.ram_sec.end()) { r.bss_lo = b->second.start; r.bss_hi = b->second.start + b->second.size; }
-            if (n != dbg.ram_sec.end()) r.bss_hi = std::max(r.bss_hi, n->second.start + n->second.size); // .noinit counted with .bss
-            std::map<std::string, uint32_t>::const_iterator hs = dbg.marks.find("__heap_start"), bv = dbg.marks.find("__brkval");
-            r.heap_lo = hs != dbg.marks.end() ? hs->second : r.bss_hi;
-            uint32_t brk = 0;   // __brkval (avr-libc) is 0 until the first malloc(); ARM boards: no heap mark, heap shown empty
-            if (bv != dbg.marks.end() && bv->second + 1 < hi) brk = m->peek(bv->second) | m->peek(bv->second + 1) << 8;
-            r.heap_hi = brk > r.heap_lo && brk < hi ? brk : r.heap_lo;
-            r.data = r.data_hi - r.data_lo;
-            r.bss = r.bss_hi - r.bss_lo;
-            r.heap = r.heap_hi - r.heap_lo;
-            r.used = r.data + r.bss + r.heap + r.stack;
-            r.avail = r.sp + 1 > r.heap_hi ? (int)(r.sp + 1 - r.heap_hi) : 0; // gap between the heap and the stack
-        } else {
-            int used = 0;
-            for (uint32_t a = lo; a < hi; a++) used += (m->is_touched(a) || a > r.sp);
-            r.used = used;
-            r.avail = r.sram - used;
-        }
-        return r;
-    }
+    typedef arduinoemu::MemInfo MemInfo;
+    MemInfo mem_info() const { return S.mem_info(); }
     int mem_class(uint32_t a, const MemInfo &mi) const {
         if (a > mi.sp) return M_STACK;
         if (mi.symbols) {
@@ -1756,8 +1564,14 @@ public:
             m->paused = false;
             return;
         }
-        m->paused = true;                                              // a tap: one instruction
+        S.pause();                                                     // a tap: one instruction
         m->step();
+    }
+    // Run / pause through the session, so a GDB client attached to it sees the same stops
+    void toggle_run() {
+        std::string e;
+        if (m->paused) S.start(Session::RUN_CONTINUE, e);
+        else S.pause();
     }
 
     // --------------------------------------------------------------- loops
@@ -1767,14 +1581,37 @@ public:
         double sp = run_speed();
         uint64_t target = sp > 0 ? m->cycles + (uint64_t)(dt * m->f_cpu * sp) : UINT64_MAX;
         double deadline = mono() + 0.03;
+        StopInfo st;
         while (m->cycles < target && !m->paused && mono() < deadline)
-            m->run_until(std::min(target, m->cycles + 50000));
+            S.advance(std::min<uint64_t>(target - m->cycles, EMULATE_SLICE), st);
+    }
+    static const uint64_t EMULATE_SLICE = 50000;   // cycles between checks of the real-time deadline
+    // The GDB server (E8): one TCP port, loopback unless a host is given; started from --gdb or the Run menu.
+    bool start_gdb(const std::string &addr) {
+        std::unique_ptr<GdbServer> g(new GdbServer(S, cmds));
+        std::string err;
+        if (!g->listen(addr, err)) { set_msg(err, ui::Tone::Warn); return false; }
+        gdb_addr = addr;
+        gdb = std::move(g);
+        gdb_status = gdb->status;
+        set_msg(gdb->status + ": target remote " + gdb->address());
+        return true;
+    }
+    void stop_gdb() {
+        gdb.reset();
+        set_msg("gdb server stopped");
+    }
+    void gdb_poll() {
+        if (!gdb) return;
+        gdb->service();
+        if (gdb->status != gdb_status) { gdb_status = gdb->status; set_msg(gdb_status); }
     }
     void housekeeping() {
         if (s_hold && m->paused) { s_hold = false; s_block = true; } // a breakpoint stopped the held run
         if (!m->event.empty()) { set_msg(m->event, ui::Tone::Warn); m->event.clear(); }
         drain_tx();
         pty_poll();
+        gdb_poll();
         if (now - rate_t >= 0.5) {
             rate = m->cycles >= rate_c ? (m->cycles - rate_c) / (now - rate_t) : 0;
             rate_t = now;
@@ -1809,7 +1646,7 @@ public:
             }
             // after reading every queued key, so repeats waiting in the buffer don't look like a release
             if ((s_hold || s_block) && mono() - s_last > release_gap()) { // 's' released
-                if (s_hold) m->paused = true;
+                if (s_hold) S.pause();
                 s_hold = s_block = false;
             }
         }

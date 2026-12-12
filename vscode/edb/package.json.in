@@ -1,0 +1,53 @@
+{
+  "name": "edb",
+  "displayName": "edb - arduinoEmu debugger",
+  "description": "Debug Arduino Nano, Mega 2560, ATtiny2313, Zero and Due firmware on the arduinoEmu emulator: no board, no gdb.",
+  "version": "1.0.0",
+  "publisher": "arduinoemu",
+  "license": "MIT",
+  "engines": { "vscode": "^1.74.0" },
+  "categories": ["Debuggers"],
+  "contributes": {
+    "languages": [
+      { "id": "cpp", "extensions": [".ino", ".pde"] }
+    ],
+    "breakpoints": [
+      { "language": "cpp" },
+      { "language": "c" },
+      { "language": "arm" },
+      { "language": "asm" }
+    ],
+    "debuggers": [
+      {
+        "type": "edb",
+        "label": "edb (arduinoEmu)",
+        "program": "@EDB@",
+        "args": ["--dap"],
+        "languages": ["cpp", "c"],
+        "configurationAttributes": {
+          "launch": {
+            "required": ["program"],
+            "properties": {
+              "program": { "type": "string", "description": "The firmware: .elf (symbols, source lines, variables), .hex or .bin.", "default": "${workspaceFolder}/build/sketch.ino.elf" },
+              "board": { "type": "string", "enum": ["nano", "mega", "attiny2313", "zero", "due"], "description": "The board. Omit it: an .elf names its own board." },
+              "speed": { "type": "number", "description": "x real time (1 = real time, 0 = as fast as possible).", "default": 1 },
+              "stopOnEntry": { "type": "boolean", "description": "Stop at the reset vector.", "default": false },
+              "runToEntryPoint": { "type": "string", "description": "Run to this function and stop (for example main, setup or loop).", "default": "setup" },
+              "sourceDirs": { "type": "array", "items": { "type": "string" }, "description": "More directories to look for source files in (the Arduino core, libraries)." }
+            }
+          }
+        },
+        "initialConfigurations": [
+          { "type": "edb", "request": "launch", "name": "edb: run the sketch", "program": "${workspaceFolder}/build/sketch.ino.elf", "runToEntryPoint": "setup" }
+        ],
+        "configurationSnippets": [
+          { "label": "edb: Arduino Nano", "body": { "type": "edb", "request": "launch", "name": "edb: Nano", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "nano", "runToEntryPoint": "setup" } },
+          { "label": "edb: Arduino Mega 2560", "body": { "type": "edb", "request": "launch", "name": "edb: Mega", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "mega", "runToEntryPoint": "setup" } },
+          { "label": "edb: ATtiny2313", "body": { "type": "edb", "request": "launch", "name": "edb: ATtiny2313", "program": "^\"\\${workspaceFolder}/build/main.elf\"", "board": "attiny2313", "runToEntryPoint": "main" } },
+          { "label": "edb: Arduino Zero", "body": { "type": "edb", "request": "launch", "name": "edb: Zero", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "zero", "runToEntryPoint": "setup" } },
+          { "label": "edb: Arduino Due", "body": { "type": "edb", "request": "launch", "name": "edb: Due", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "due", "runToEntryPoint": "setup" } }
+        ]
+      }
+    ]
+  }
+}
