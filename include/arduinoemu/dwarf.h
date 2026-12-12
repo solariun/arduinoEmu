@@ -1473,8 +1473,12 @@ private:
             case 0x0D: st.cfa_reg = (int)clamp_reg(c.uleb()); continue;                         // def_cfa_register
             case 0x0E: st.cfa_off = (int64_t)c.uleb(); continue;                                // def_cfa_offset
             case 0x0F: return false;                                 // def_cfa_expression
-            case 0x10: case 0x16: { uint64_t r = c.uleb(); c.skip(c.uleb());                   // expression, val_expression
-                                    if ((rr = rule(st, r)) != 0) rr->kind = R_UNDEF; continue; }
+            case 0x10: case 0x16: {                                  // expression, val_expression
+                uint64_t r = c.uleb();
+                c.skip(c.uleb());
+                if ((rr = rule(st, r)) != 0) rr->kind = R_UNDEF;
+                continue;
+            }
             case 0x11: {                                             // offset_extended_sf
                 uint64_t r = c.uleb();
                 int64_t o = c.sleb() * ci.data_align;
