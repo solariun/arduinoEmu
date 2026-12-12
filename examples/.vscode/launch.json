@@ -5,6 +5,7 @@
   //             in the .ino, Variables, Watch, Call Stack, Disassembly, Memory, Debug Console with edb's commands.
   // "gdb: ..."  the Microsoft C/C++ extension (cppdbg) driving arm-none-eabi-gdb / avr-gdb, connected to
   //             "edb --gdb 3333", which tasks.json starts first. For people who want their own gdb.
+  //             "directory" tells gdb where the sources are (the .elf files keep the path they were built at).
   "version": "0.2.0",
   "configurations": [
     {
@@ -65,7 +66,8 @@
       "miDebuggerPath": "arm-none-eabi-gdb",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "edb --gdb: zero",
-      "stopAtConnect": true
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/zero" }]
     },
     {
       "name": "gdb: Due (arm-none-eabi-gdb + edb --gdb)",
@@ -77,7 +79,8 @@
       "miDebuggerPath": "arm-none-eabi-gdb",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "edb --gdb: due",
-      "stopAtConnect": true
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/due" }]
     },
     {
       "name": "gdb: Nano (avr-gdb + edb --gdb)",
@@ -89,7 +92,8 @@
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "edb --gdb: nano",
-      "stopAtConnect": true
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/demo" }]
     },
     {
       "name": "gdb: Mega 2560 (avr-gdb + edb --gdb)",
@@ -101,7 +105,8 @@
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "edb --gdb: mega",
-      "stopAtConnect": true
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/mega" }]
     },
     {
       "name": "gdb: ATtiny2313 (avr-gdb + edb --gdb)",
@@ -113,7 +118,8 @@
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
       "preLaunchTask": "edb --gdb: attiny2313",
-      "stopAtConnect": true
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/attiny2313" }]
     }
   ]
 }

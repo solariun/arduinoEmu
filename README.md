@@ -293,25 +293,64 @@ a chip of your own (implement `arm::Bus`).
 
 ## Debug with edb, VS Code or gdb
 
-`edb` is the debugger without the screen. It uses the same core as the TUI (the library's `Session`), so a fix in
-the core reaches both. Three ways to drive it:
+`edb` is arduinoEmu's debugger without the screen. The TUI and edb use the same debugger core (the library's
+`Session`), so a fix there reaches both. There are four ways to use it:
 
 ```mermaid
 flowchart LR
   subgraph lib["libarduinoemu"]
-    S["Session<br/>breakpoints, step, backtrace,<br/>variables, watchpoints"]
+    S["Session<br/>breakpoints, step, backtrace,<br/>variables, watchpoints, board I/O"]
   end
-  S --> T["arduinoemu<br/>(the TUI)"]
-  S --> C["edb<br/>gdb commands"]
+  S --> T["arduinoemu<br/>the TUI"]
+  S --> C["edb<br/>gdb's commands, in a terminal"]
   S --> D["edb --dap"]
-  S --> G["edb --gdb :3333<br/>arduinoemu --gdb :3333"]
-  D --> V["VS Code<br/>(any board, no gdb)"]
-  G --> GDB["arm-none-eabi-gdb, avr-gdb,<br/>VS Code cppdbg, CLion, Eclipse"]
+  S --> G["GDB server<br/>edb --gdb 3333<br/>arduinoemu --gdb 3333 (or key G)"]
+  D --> V["VS Code<br/>(extension 'edb', no gdb needed)"]
+  G --> GDB["arm-none-eabi-gdb / avr-gdb<br/>VS Code C/C++ (cppdbg), CLion, Eclipse"]
 ```
 
-### The command line
+| I want to... | Use | Section |
+|---|---|---|
+| debug in a terminal, or in a script / CI | `./edb fw.elf` | [1. The command line](#1-the-command-line) |
+| connect gdb or an IDE that speaks gdb | `./edb --gdb 3333 fw.elf` or the TUI's `G` | [2. The GDB server](#2-the-gdb-server) |
+| debug in VS Code, any board, no gdb installed | the `edb` extension | [3a. VS Code with edb](#3a-vs-code-with-the-edb-extension-recommended) |
+| debug in VS Code with my own gdb | C/C++ extension + `edb --gdb` | [3b. VS Code with gdb](#3b-vs-code-with-gdb-cppdbg) |
 
-gdb's commands and abbreviations; `help` lists them, `help CMD` explains one.
+### 0. Quick start
+
+```bash
+make                                        # builds ./arduinoemu and ./edb
+./edb examples/zero/zero.elf                # a terminal debugger: type "help"
+make vscode                                 # once: installs the VS Code extension, then restart VS Code
+code examples                               # Run and Debug (Cmd/Ctrl+Shift+D) → "edb: Zero (zero)" → F5
+```
+
+**Build your own sketch with debug information.** edb needs the `.elf` to show source lines and variables. A
+`.hex` or `.bin` alone also runs, but only with addresses and registers. `--optimize-for-debug` (`-Og`) keeps
+variables readable; without it, many are `<optimized out>`.
+
+```bash
+arduino-cli compile --fqbn arduino:avr:nano                 --optimize-for-debug --output-dir build my_sketch
+arduino-cli compile --fqbn arduino:avr:mega                 --optimize-for-debug --output-dir build my_sketch
+arduino-cli compile --fqbn arduino:samd:arduino_zero_native --optimize-for-debug --output-dir build my_sketch
+arduino-cli compile --fqbn arduino:sam:arduino_due_x        --optimize-for-debug --output-dir build my_sketch
+avr-gcc -mmcu=attiny2313 -g -Og -o build/main.elf main.c    # ATtiny2313: plain avr-gcc (Arduino's is fine)
+# → build/my_sketch.ino.elf
+```
+
+| Board | `--board` | Picked from the `.elf` by itself |
+|---|---|---|
+| Arduino Nano (ATmega328P) | `nano` | yes (the default for a `.hex` with no `.elf`) |
+| Arduino Mega 2560 | `mega` | yes |
+| ATtiny2313 / 2313A | `attiny2313` | yes |
+| Arduino Zero (SAMD21, Cortex-M0+) | `zero` | yes |
+| Arduino Due (SAM3X8E, Cortex-M3) | `due` | yes |
+
+### 1. The command line
+
+edb uses gdb's commands and abbreviations (`b`, `c`, `n`, `s`, `p`, `bt`, ...), so gdb users need nothing new.
+`help` lists them; `help CMD` explains one. Enter on an empty line repeats the last command; Ctrl-C pauses a
+running board.
 
 ```text
 $ ./edb examples/zero/zero.elf
@@ -319,6 +358,7 @@ Reading symbols from examples/zero/zero.elf, 256 symbols, 2944 lines
 (edb) break zero.ino:48
 Breakpoint 1 at 0x000021C0: file zero.ino, line 48.
 (edb) run
+Starting program: examples/zero/zero.elf
 ready
 t=100 a0=
 Breakpoint 1, loop () at zero.ino:48
@@ -330,68 +370,285 @@ $1 = {raw=512, volts=1.65161, high=true}
 #1  0x00002f5a in main () at main.cpp:53
 (edb) adc 0 1023
 A0 = 1023 (3.300 V)
-(edb) watch last
-Hardware watchpoint 2: last
-(edb) c
+(edb) next
+49	    Serial.print(" v=");
+(edb) info locals
+a0 = {raw=512, volts=1.65161, high=true}
+now = 100
 ```
+
+The firmware's serial output (`ready`, `t=100 a0=` above) is printed as it runs.
 
 | Group | Commands |
 |---|---|
-| run | `run`, `start`, `continue [N]`, `step`/`next`/`stepi`/`nexti [N]`, `finish`, `until LOC`, `advance LOC`, `kill`, Ctrl-C |
-| breakpoints | `break LOC [if COND]`, `tbreak`, `delete`, `disable`, `enable`, `condition`, `ignore`, `watch VAR`, `info breakpoints` |
+| run | `run`, `start`, `continue [N]`, `step` / `next` / `stepi` / `nexti [N]`, `finish`, `until LOC`, `advance LOC`, `kill`, Ctrl-C |
+| breakpoints | `break LOC [if COND]`, `tbreak`, `delete`, `disable`, `enable`, `condition N COND`, `ignore N COUNT`, `watch VAR`, `info breakpoints` |
 | stack | `backtrace`, `frame N`, `up`, `down`, `info frame` |
-| data | `print[/x] EXPR`, `print X = V`, `set var X = V`, `display`, `ptype`, `whatis`, `info locals/args/registers`, `x/NFU ADDR`, `list`, `disassemble` |
-| the board | `pin D2 0\|1\|float`, `adc A0 512`, `serial "text\n"`, `info pins/peripherals/memory/serial/board`, `board due` |
+| data | `print[/x] EXPR`, `print X = V`, `set var X = V`, `display`, `ptype`, `whatis`, `info locals` / `args` / `registers`, `x/NFU ADDR`, `list`, `disassemble` |
+| the board | `pin D2 0`, `pin D2 1`, `pin D2 float`, `adc A0 512`, `serial "text\n"`, `info pins` / `peripherals` / `memory` / `serial` / `board`, `board due` |
 
-Scripts and CI: `./edb -batch -ex "break loop" -ex run -ex bt fw.elf` or `-x commands.gdb`; `--max-time S` stops
-a run that never reaches its breakpoint. The firmware's serial output is printed as it runs.
+`LOC` is `function`, `file:line`, `line` or `*0xADDR`, as in gdb.
 
-### VS Code
+| Option | What it does |
+|---|---|
+| `--board B` (`--mcu B`) | the board, when the file doesn't say (a `.hex`, a `.bin`) |
+| `-ex CMD` (repeatable), `-x FILE` | run commands at start, in order |
+| `-batch` | run the `-ex` / `-x` commands, then exit (scripts, CI) |
+| `--max-time S` | give up on a `run` / `continue` after S seconds of real time (a breakpoint that is never reached) |
+| `--speed X` | × real time while running (`0` = as fast as possible) |
+| `-q` | no banner |
+| `--dap` | speak the Debug Adapter Protocol on stdin/stdout (VS Code starts edb this way) |
+| `--gdb [HOST:]PORT` | be a GDB server ([section 2](#2-the-gdb-server)) |
+| `-h` | every option |
 
-Every board, no gdb to install:
+**In a script or CI** (the exit code is 0 when the commands ran):
 
 ```bash
-make vscode                      # once: registers the "edb" debugger in VS Code (restart VS Code after it)
-code examples                    # then Run and Debug (Ctrl/Cmd+Shift+D): "edb: Nano", "edb: Zero", ...
+./edb -batch -q --max-time 5 -ex "break loop" -ex run -ex bt -ex "p a0" examples/zero/zero.elf
 ```
 
-Breakpoints in the `.ino`, the Variables pane (one group per function, statics, globals, the core's globals,
-Registers, Pins), Watch, hover, Call Stack, the Disassembly view, the memory viewer, data breakpoints (Break on
-Value Change). The Debug Console takes an expression (`a0.raw * 2`) or an edb command (`pin D2 0`, `info memory`,
-`adc 0 900`); the serial output appears there too. For your own sketch, add a configuration to your
-`.vscode/launch.json` (or use the "edb: ..." snippets):
+### 2. The GDB server
+
+edb and the TUI both speak the **GDB remote serial protocol** over TCP, the same protocol as OpenOCD and J-Link.
+So any gdb, and any IDE built on gdb, can connect to the emulated board as if it were a real board on a probe.
+
+```mermaid
+sequenceDiagram
+  participant G as gdb (or an IDE)
+  participant E as edb --gdb / arduinoemu --gdb
+  participant B as emulated board
+  G->>E: target remote host:3333
+  E-->>G: stopped (the board waits at reset)
+  G->>E: break loop, continue
+  E->>B: run
+  B-->>E: breakpoint hit
+  E-->>G: stopped at loop()
+  G->>E: print a0, next, monitor adc 0 900
+```
+
+**Start the server** (one of these):
+
+| From | Command | Notes |
+|---|---|---|
+| edb (no screen) | `./edb --gdb 3333 fw.elf` | prints `waiting for gdb on 127.0.0.1:3333` |
+| the TUI, at start | `./arduinoemu --gdb 3333 fw.elf` | the board starts paused, waiting for gdb |
+| the TUI, while it runs | `G`, or Run > GDB server... | type the address (default `127.0.0.1:3333`); `G` again stops it; the menu shows ✓ while it is on |
+
+In the TUI the screen follows what gdb does: the source line, the variables and the pins update when gdb stops
+the board.
+
+**Connect gdb** (same machine):
+
+```bash
+arm-none-eabi-gdb examples/zero/zero.elf -ex "target remote :3333"     # Zero, Due
+avr-gdb           examples/demo/demo.elf -ex "target remote :3333"     # Nano, Mega, ATtiny2313
+```
+
+| gdb | Where to get it |
+|---|---|
+| `arm-none-eabi-gdb` | comes with the Arduino SAMD / SAM cores: `~/Library/Arduino15/packages/arduino/tools/arm-none-eabi-gcc/*/bin/` (Linux: `~/.arduino15/...`) |
+| `avr-gdb` | not part of Arduino: Homebrew `brew tap osx-cross/avr && brew install avr-gdb`, Debian/Ubuntu `apt install gdb-avr` |
+
+Then use gdb's own commands: `break`, `continue`, `next`, `step`, `finish`, `bt`, `print`, `watch`,
+`info registers`, `x`, `load` (writes the sections into the emulated flash), `kill`, `detach`. **`monitor`**
+runs any edb command on the board: `monitor pin D2 0`, `monitor adc 0 900`, `monitor info memory`,
+`monitor info pins`.
+
+**Check that it works:**
+
+```text
+(gdb) target remote :3333
+Remote debugging using :3333
+Reset_Handler () at .../cortex_handlers.c:141
+(gdb) monitor info board
+Arduino Zero (ATSAMD21G18A), 48 MHz, flash 262144 B, SRAM 32768 B, 27 pins
+```
+
+If `monitor info board` names your board, gdb is talking to edb.
+
+**From another machine.** The server listens on **127.0.0.1 only** (this machine) by default. To accept gdb
+from the network, give the address to listen on:
+
+```bash
+./edb --gdb 0.0.0.0:3333 fw.elf                      # all interfaces; or one address: --gdb 192.168.1.50:3333
+arm-none-eabi-gdb fw.elf -ex "target remote 192.168.1.50:3333"     # on the other machine
+```
+
+In the TUI, type `0.0.0.0:3333` in the `G` dialog. An SSH tunnel keeps the server on 127.0.0.1 and needs no
+open port: `ssh -L 3333:127.0.0.1:3333 user@emu-host`, then `target remote :3333` on your side.
+
+**Security.** The GDB protocol has no password. Whoever connects controls the emulated board: memory, registers,
+flash and run state. They cannot reach the host: `monitor` refuses the edb commands that read files on the host
+(`file`, `source`, `directory`) or that change the board (`board`). A connection that doesn't start like gdb (a
+web page posting to the port, say) is closed. On any address other than 127.x, edb prints a warning and the TUI
+says "open to the network, no authentication". So open the port only on a network you trust; otherwise use the
+SSH tunnel.
+
+One gdb at a time: a second connection is closed while the first is connected. When gdb detaches, the board
+runs on, and the server waits for the next connection.
+
+### 3a. VS Code with the edb extension (recommended)
+
+Every board, nothing else to install: VS Code starts `edb --dap` itself.
+
+**Install** (once, and again if you move the repository):
+
+```bash
+make vscode          # writes ~/.vscode/extensions/arduinoemu.edb-1.0.0 with the path of ./edb in it
+                     # then restart VS Code; VSCODE_EXT=dir installs elsewhere
+```
+
+`code --list-extensions` then shows `arduinoemu.edb`.
+
+**Try the examples:** `code examples`, then Run and Debug (Cmd/Ctrl+Shift+D). Pick a configuration from
+`examples/.vscode/launch.json` and press F5:
+
+| Configuration | Board | Firmware | Stops at |
+|---|---|---|---|
+| edb: Nano (demo) | nano | `demo/demo.elf` | `setup` |
+| edb: Mega 2560 (mega) | mega | `mega/mega.elf` | `setup` |
+| edb: ATtiny2313 (attiny2313) | attiny2313 | `attiny2313/tiny.elf` | `main` |
+| edb: Zero (zero) | zero | `zero/zero.elf` | `setup` |
+| edb: Due (due) | due | `due/due.elf` | `setup` |
+| edb: Blink, stop at reset, 1/10 speed | from the .elf | `blink/blink.elf` | the reset vector |
+
+**Your own sketch:** in your sketch folder, create `.vscode/launch.json` (Run and Debug > "create a launch.json
+file" > edb, or Add Configuration... > "edb: Arduino Zero" and the other snippets):
 
 ```jsonc
 {
-  "type": "edb",
-  "request": "launch",
-  "name": "edb: my sketch on the Zero",
-  "program": "${workspaceFolder}/build/my_sketch.ino.elf",   // arduino-cli compile --output-dir build
-  "board": "zero",                                            // nano, mega, attiny2313, zero, due (an .elf knows)
-  "runToEntryPoint": "setup",                                 // or "stopOnEntry": true
-  "speed": 1                                                  // x real time; 0 = as fast as possible
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "edb",
+      "request": "launch",
+      "name": "edb: my sketch (Nano)",
+      "program": "${workspaceFolder}/build/my_sketch.ino.elf",
+      "board": "nano",
+      "runToEntryPoint": "setup"
+    },
+    { "type": "edb", "request": "launch", "name": "edb: my sketch (Mega)",       "program": "${workspaceFolder}/build/my_sketch.ino.elf", "board": "mega",       "runToEntryPoint": "setup" },
+    { "type": "edb", "request": "launch", "name": "edb: my program (ATtiny2313)", "program": "${workspaceFolder}/build/main.elf",          "board": "attiny2313", "runToEntryPoint": "main" },
+    { "type": "edb", "request": "launch", "name": "edb: my sketch (Zero)",       "program": "${workspaceFolder}/build/my_sketch.ino.elf", "board": "zero",       "runToEntryPoint": "setup" },
+    { "type": "edb", "request": "launch", "name": "edb: my sketch (Due)",        "program": "${workspaceFolder}/build/my_sketch.ino.elf", "board": "due",        "runToEntryPoint": "setup" }
+  ]
 }
 ```
 
-### gdb (and IDEs built on it)
+| Setting | Meaning | Default |
+|---|---|---|
+| `program` | the firmware: `.elf` (source and variables), `.hex` or `.bin` | (required) |
+| `board` | `nano`, `mega`, `attiny2313`, `zero`, `due` | from the `.elf` |
+| `runToEntryPoint` | run to this function and stop (`setup`, `loop`, `main`) | none |
+| `stopOnEntry` | stop at the reset vector | `false` |
+| `speed` | × real time; `0` = as fast as possible | `1` |
+| `sourceDirs` | more folders to look for sources in (the Arduino core, libraries) | none |
 
-```bash
-./edb --gdb 3333 examples/zero/zero.elf                       # waits for gdb on 127.0.0.1:3333
-arm-none-eabi-gdb examples/zero/zero.elf -ex "target remote :3333"
+**What you get in VS Code:**
+
+| VS Code | edb |
+|---|---|
+| breakpoints in the `.ino` / `.c` / `.cpp` (conditions, hit counts), function breakpoints, instruction breakpoints in the Disassembly view | `break` |
+| Continue, Step Over / Into / Out, Pause, Restart, Stop (with "instruction" granularity in the Disassembly view) | `continue`, `next`, `step`, `finish`, Ctrl-C |
+| Variables: one group per function in the stack, statics, globals, the core's globals, **Registers**, **Pins**. Double-click a variable or a register to change it; drive pins from the Debug Console (`pin D2 0`) | `info locals`, `set var` |
+| Watch, hover, Call Stack, the memory viewer | `print`, `bt`, `x` |
+| data breakpoints: right-click a variable > Break on Value Change | `watch` |
+| **Debug Console**: an expression (`a0.raw * 2`) or an edb command (`pin D2 0`, `adc 0 900`, `info memory`); prefix `-exec ` or `` ` `` to force a command | the command line |
+| the firmware's serial output, in the Debug Console | |
+
+### 3b. VS Code with gdb (cppdbg)
+
+This is for people who want their own gdb, or a gdb-based IDE setup. It needs the Microsoft C/C++ extension
+(`ms-vscode.cpptools`) and the board's gdb (see the table in [section 2](#2-the-gdb-server)). A task starts
+`edb --gdb 3333` first; then cppdbg connects gdb to it.
+
+```mermaid
+flowchart LR
+  F5["F5"] --> T["preLaunchTask<br/>edb --gdb 3333 --board B fw.elf"]
+  T -->|"prints 'waiting for gdb on'"| C["cppdbg starts gdb"]
+  C -->|"target remote localhost:3333"| T
 ```
 
-Then gdb's own commands: `break`, `continue`, `next`, `watch`, `load`, `monitor info memory` (`monitor` runs any
-edb command). The TUI serves gdb as well: `./arduinoemu --gdb 3333 fw.elf`, or `G` / Run > GDB server, and the
-screen follows what gdb does. arm-none-eabi-gdb comes with the Arduino SAMD / SAM cores
-(`~/Library/Arduino15/packages/arduino/tools/arm-none-eabi-gcc/*/bin/`); avr-gdb does not come with Arduino
-(Homebrew tap `osx-cross/avr`, apt `gdb-avr`). `examples/.vscode/` also has "gdb: ..." configurations for the
-Microsoft C/C++ extension, with a task that starts `edb --gdb` first.
+`examples/.vscode/` has these ready for every board: "gdb: Zero", "gdb: Due" (arm-none-eabi-gdb) and
+"gdb: Nano", "gdb: Mega 2560", "gdb: ATtiny2313" (avr-gdb). For your own sketch, two files:
 
-The server listens on 127.0.0.1 only. `--gdb 0.0.0.0:3333` opens it to the network: anyone who connects controls
-the emulated board (memory, registers, flash), so do that on a trusted network only. `monitor` refuses the edb
-commands that read this machine's files (`file`, `source`, `directory`).
+`.vscode/tasks.json`: starts edb as the server (change `--board` and the file per board):
 
-Note: a Linux x86 debugger called edb (edb-debugger) also exists; this `edb` is a different program.
+```jsonc
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "edb --gdb: zero",
+      "type": "process",
+      "command": "/path/to/arduinoEmu/edb",
+      "args": ["--gdb", "3333", "--board", "zero", "${workspaceFolder}/build/my_sketch.ino.elf"],
+      "isBackground": true,
+      "problemMatcher": {
+        "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 },
+        "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" }
+      }
+    }
+  ]
+}
+```
+
+`.vscode/launch.json`: connects gdb to it:
+
+```jsonc
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "gdb: my sketch (Zero)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/build/my_sketch.ino.elf",
+      "cwd": "${workspaceFolder}",
+      "MIMode": "gdb",
+      "miDebuggerPath": "arm-none-eabi-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "preLaunchTask": "edb --gdb: zero",
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}" }]
+    }
+  ]
+}
+```
+
+| Board | `--board` in the task | `miDebuggerPath` |
+|---|---|---|
+| Nano | `nano` | `avr-gdb` |
+| Mega 2560 | `mega` | `avr-gdb` |
+| ATtiny2313 | `attiny2313` | `avr-gdb` |
+| Zero | `zero` | `arm-none-eabi-gdb` (a full path if it is not in `PATH`) |
+| Due | `due` | `arm-none-eabi-gdb` |
+
+gdb looks for sources at the path stored in the `.elf` when it was built. `directory` adds the folder to search
+when the sketch has moved since; edb's own adapter (3a) matches by file name and needs none of this.
+
+To debug in the TUI and VS Code at once: drop `preLaunchTask`, start `./arduinoemu --gdb 3333 fw.elf` (or press
+`G` in the TUI), then press F5. To debug a board on another machine: set `miDebuggerServerAddress` to
+`host:3333` (see [From another machine](#2-the-gdb-server)). The task keeps running between debug sessions;
+Terminal > Terminate Task stops it.
+
+Other editors with a DAP client (Neovim's nvim-dap, Emacs dap-mode, ...) can start `edb --dap` the way VS Code
+does, with the same launch settings (not tested yet).
+
+### Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| VS Code: "Configured debug type 'edb' is not supported" | the extension isn't loaded: `make vscode`, then restart VS Code |
+| VS Code: the debug session ends at once | the path of `edb` in the extension is stale (the repository moved): `make vscode` again |
+| a breakpoint stays grey (unverified) | the `.elf` has no line for it: build with debug info (`.elf`, `--optimize-for-debug`) or set it on another line |
+| variables show `<optimized out>` | build with `--optimize-for-debug` |
+| gdb: `Connection refused` | no server on that port: start `edb --gdb 3333 ...`, or press `G` in the TUI |
+| gdb from another machine can't connect | the server is on 127.0.0.1: use `--gdb 0.0.0.0:3333` or an SSH tunnel; check the firewall |
+| gdb connects, then the connection closes | another gdb is already connected (one at a time) |
+| `monitor file ...` is refused | by design: a gdb client can't read host files; use gdb's `file` / `load` |
+| the cppdbg task waits forever | the task's `command` path is wrong, so edb never printed `waiting for gdb on`: fix the path |
+| `edb` runs a different program (Linux) | edb-debugger is also called `edb`: run `./edb` or the full path |
 
 ## Code layout
 
