@@ -878,7 +878,23 @@ std::vector<VarGroup> Session::scopes(int frame, bool core) {
     return out;
 }
 
-bool Session::expandable(const VarItem &v) const { return v.ok && v.type >= 0 && v.fixed.empty() && dbg.vars.aggregate(v.type); }
+bool Session::expandable(const VarItem &v) const {
+    uint32_t a = 0;
+    return v.ok && v.type >= 0 && v.fixed.empty() && (dbg.vars.aggregate(v.type) || pointee_aggregate(v, a) >= 0);
+}
+
+int Session::pointee_aggregate(const VarItem &v, uint32_t &addr) const {
+    const dwarf::Info &V = dbg.vars;
+    int st = v.type >= 0 ? V.strip(v.type) : -1;
+    if (st < 0 || (V.types[st].kind != dwarf::K_POINTER && V.types[st].kind != dwarf::K_REF) || v.bytes.empty()) return -1;
+    int tt = V.types[st].target;
+    int ts = V.strip(tt);
+    if (ts < 0 || (V.types[ts].kind != dwarf::K_STRUCT && V.types[ts].kind != dwarf::K_UNION) || !V.aggregate(tt)) return -1;
+    if (!v.known.empty() && !dwarf::Info::known_range(&v.known[0], (uint32_t)v.known.size(), 0, (uint32_t)v.bytes.size())) return -1;
+    addr = (uint32_t)dwarf::Info::load_int(&v.bytes[0], (uint32_t)std::min<size_t>(v.bytes.size(), sizeof(uint32_t)), false);
+    if (addr == 0 || V.size_of(tt) > MAX_READ) return -1;   // a null pointer has nothing to show
+    return tt;
+}
 
 std::string Session::type_text(const VarItem &v) const { return v.type >= 0 ? dbg.vars.type_name(v.type) : ""; }
 
@@ -886,6 +902,21 @@ std::vector<VarItem> Session::children(const VarItem &v) {
     std::vector<VarItem> out;
     if (!expandable(v)) return out;
     dwarf::Info &V = dbg.vars;
+    uint32_t pa = 0;
+    int pt = V.aggregate(v.type) ? -1 : pointee_aggregate(v, pa);
+    if (pt >= 0) {   // a pointer: the object it points to, read from memory, stands in for it
+        VarItem obj;
+        obj.key = v.key + "/*";
+        obj.name = "*" + v.name;
+        obj.type = pt;
+        obj.frame = v.frame;
+        obj.ok = true;
+        obj.lval_mem = true;
+        obj.addr = pa;
+        uint32_t n = V.size_of(pt);
+        for (uint32_t k = 0; k < n; k++) obj.bytes.push_back(m->peek(pa + k));
+        return children(obj);
+    }
     dwarf::Machine M = frame_machine(0);
     uint32_t n = V.size_of(v.type);
     const uint8_t *km = v.known.empty() ? 0 : &v.known[0];

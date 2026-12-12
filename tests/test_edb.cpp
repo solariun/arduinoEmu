@@ -138,6 +138,18 @@ static void session_member_lookup() {
     for (size_t i = 0; i < g.size(); i++)
         for (size_t k = 0; k < g[i].vars.size(); k++) if (g[i].vars[k].name == "this" && g[i].vars[k].param) this_shown = true;
     check(this_shown, "member: this is shown among the arguments");
+    // a pointer to a struct expands to the object's members (VS Code's Variables pane, the TUI's Locals)
+    VarItem self;
+    for (size_t i = 0; i < g.size(); i++)
+        for (size_t k = 0; k < g[i].vars.size(); k++) if (g[i].vars[k].name == "this") self = g[i].vars[k];
+    std::vector<VarItem> kids = S.children(self);
+    check(S.expandable(self) && kids.size() == 1 && kids[0].name == "count" && S.value_text(kids[0]) == "7",
+          "member: this expands to its members (count = 7)", kids.empty() ? "" : kids[0].name + "=" + S.value_text(kids[0]));
+    check(kids.size() == 1 && kids[0].lval_mem && S.set_value(kids[0], "9", err) && var(S, "count") == "9",
+          "member: a member shown under this can be changed", err);
+    VarItem nul = self;
+    std::fill(nul.bytes.begin(), nul.bytes.end(), 0);
+    check(!S.expandable(nul) && S.children(nul).empty(), "member: a null pointer does not expand");
     VarItem v;
     check(!S.evaluate("nosuch", 0, v, err) && has(err, "No symbol"), "member: an unknown name is still refused", err);
 }

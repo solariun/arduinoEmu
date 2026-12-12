@@ -165,7 +165,9 @@ public:
     // parameters first in each), the statics of those functions, the sketch's globals and, with `core`, the
     // globals of the Arduino core and libraries.
     std::vector<VarGroup> scopes(int frame, bool core = false);
-    std::vector<VarItem> children(const VarItem &v);   // members of a struct / union, elements of an array
+    // members of a struct / union, elements of an array; for a non-null pointer (or reference) to a struct / union,
+    // the members of the object it points to (as gdb front ends show "this")
+    std::vector<VarItem> children(const VarItem &v);
     bool expandable(const VarItem &v) const;
     std::string value_text(const VarItem &v);          // "{raw=512, volts=1.65161}", "42", "<optimized out>"
     std::string type_text(const VarItem &v) const;     // "Sample", "int", ""
@@ -233,6 +235,7 @@ private:
     void hook_machine();
     int watch_range(const std::string &expr, uint32_t addr, uint32_t n, std::string &err);
     int avr_isr_hidden(uint32_t lookup_pc, const dwarf::Machine &cur) const;
+    int pointee_aggregate(const VarItem &v, uint32_t &addr) const;   // the struct type v points to, -1 if none
     bool is_avr_isr(uint32_t pc) const;
     uint16_t code_word(uint32_t a) const;
     void sync_bps();                                         // the machine's breakpoint flags from bps + ours
