@@ -306,7 +306,7 @@ flowchart LR
   S --> D["edb --dap"]
   S --> G["GDB server<br/>edb --gdb 3333<br/>arduinoemu --gdb 3333 (or key G)"]
   D --> V["VS Code<br/>(extension 'edb', no gdb needed)"]
-  G --> GDB["arm-none-eabi-gdb / avr-gdb<br/>VS Code C/C++ (cppdbg), CLion, Eclipse"]
+  G --> GDB["arm-none-eabi-gdb / avr-gdb / lldb<br/>VS Code C/C++ (cppdbg), CodeLLDB, CLion, Eclipse"]
 ```
 
 | I want to... | Use | Section |
@@ -315,6 +315,7 @@ flowchart LR
 | connect gdb or an IDE that speaks gdb | `./edb --gdb 3333 fw.elf` or the TUI's `G` | [2. The GDB server](#2-the-gdb-server) |
 | debug in VS Code, any board, no gdb installed | the `edb` extension | [3a. VS Code with edb](#3a-vs-code-with-the-edb-extension-recommended) |
 | debug in VS Code with my own gdb | C/C++ extension + `edb --gdb` | [3b. VS Code with gdb](#3b-vs-code-with-gdb-cppdbg) |
+| debug with lldb (Zero, Due) | `lldb` + `edb --gdb`, or CodeLLDB in VS Code | [2. The GDB server](#2-the-gdb-server), [3c. VS Code with lldb](#3c-vs-code-with-lldb-codelldb) |
 
 ### 0. Quick start
 
@@ -453,6 +454,27 @@ Then use gdb's own commands: `break`, `continue`, `next`, `step`, `finish`, `bt`
 `info registers`, `x`, `load` (writes the sections into the emulated flash), `kill`, `detach`. **`monitor`**
 runs any edb command on the board: `monitor pin D2 0`, `monitor adc 0 900`, `monitor info memory`,
 `monitor info pins`.
+
+**Or connect lldb** (Zero and Due; lldb has no AVR support). It speaks the same protocol through `gdb-remote`:
+
+```bash
+lldb examples/zero/zero.elf -o "gdb-remote 3333"
+```
+
+```text
+(lldb) b zero.ino:48
+(lldb) c
+* thread #1, stop reason = breakpoint 1.1
+    frame #0: 0x000021c0 zero.elf`::loop() at zero.ino:48
+(lldb) bt
+(lldb) frame variable
+(lldb) process plugin packet monitor info board          # lldb's way to send an edb command ("monitor")
+```
+
+lldb comes with Xcode's command line tools on macOS (`xcode-select --install`) and with LLVM elsewhere. It reads
+plain variables, but some of gcc's DWARF (a struct held in registers, say) shows "Unhandled opcode"; gdb and edb
+read those. If lldb shows no source, the `.elf` keeps the path it was built at:
+`settings set target.source-map /old/path /new/path`.
 
 **Check that it works:**
 
@@ -632,6 +654,32 @@ To debug in the TUI and VS Code at once: drop `preLaunchTask`, start `./arduinoe
 `host:3333` (see [From another machine](#2-the-gdb-server)). The task keeps running between debug sessions;
 Terminal > Terminate Task stops it.
 
+### 3c. VS Code with lldb (CodeLLDB)
+
+This is for lldb users, on the **Zero and Due** only (lldb has no AVR support). It needs the CodeLLDB extension
+(`vadimcn.vscode-lldb`), which ships its own lldb. The same `edb --gdb` task starts first; then lldb connects with
+`gdb-remote`. `examples/.vscode/` has "lldb: Zero" and "lldb: Due". For your own sketch, use the task from 3b and:
+
+```jsonc
+{
+  "name": "lldb: my sketch (Zero)",
+  "type": "lldb",
+  "request": "custom",
+  "targetCreateCommands": ["target create ${workspaceFolder}/build/my_sketch.ino.elf"],
+  "processCreateCommands": ["gdb-remote localhost:3333"],
+  "preLaunchTask": "edb --gdb: zero"
+}
+```
+
+Add `"sourceMap": { "/path/it/was/built/at": "${workspaceFolder}" }` if the sketch has moved since it was built
+(the examples need one; their `.elf` files were built in another folder).
+
+| Debugger in VS Code | Extension | Nano | Mega | ATtiny2313 | Zero | Due |
+|---|---|---|---|---|---|---|
+| edb (3a) | this repository's `edb` (`make vscode`) | ✓ | ✓ | ✓ | ✓ | ✓ |
+| gdb (3b) | Microsoft C/C++ (`ms-vscode.cpptools`) | avr-gdb | avr-gdb | avr-gdb | arm-none-eabi-gdb | arm-none-eabi-gdb |
+| lldb (3c) | CodeLLDB (`vadimcn.vscode-lldb`) | – | – | – | ✓ | ✓ |
+
 Other editors with a DAP client (Neovim's nvim-dap, Emacs dap-mode, ...) can start `edb --dap` the way VS Code
 does, with the same launch settings (not tested yet).
 
@@ -648,6 +696,8 @@ does, with the same launch settings (not tested yet).
 | gdb connects, then the connection closes | another gdb is already connected (one at a time) |
 | `monitor file ...` is refused | by design: a gdb client can't read host files; use gdb's `file` / `load` |
 | the cppdbg task waits forever | the task's `command` path is wrong, so edb never printed `waiting for gdb on`: fix the path |
+| lldb: "Unhandled opcode ... in DWARFExpression" | lldb doesn't read that gcc DWARF: use edb or gdb for that variable |
+| lldb shows assembly, no source | the `.elf` keeps the path it was built at: add a `sourceMap` (VS Code) or `settings set target.source-map` |
 | `edb` runs a different program (Linux) | edb-debugger is also called `edb`: run `./edb` or the full path |
 
 ## Code layout

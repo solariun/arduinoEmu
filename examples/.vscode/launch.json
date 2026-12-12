@@ -6,6 +6,8 @@
   // "gdb: ..."  the Microsoft C/C++ extension (cppdbg) driving arm-none-eabi-gdb / avr-gdb, connected to
   //             "edb --gdb 3333", which tasks.json starts first. For people who want their own gdb.
   //             "directory" tells gdb where the sources are (the .elf files keep the path they were built at).
+  // "lldb: ..." the CodeLLDB extension (vadimcn.vscode-lldb) driving lldb, connected to the same "edb --gdb 3333".
+  //             ARM boards only: lldb has no AVR support. "sourceMap" maps the path the .elf was built at to here.
   "version": "0.2.0",
   "configurations": [
     {
@@ -120,6 +122,24 @@
       "preLaunchTask": "edb --gdb: attiny2313",
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/attiny2313" }]
+    },
+    {
+      "name": "lldb: Zero (lldb + edb --gdb)",
+      "type": "lldb",
+      "request": "custom",
+      "targetCreateCommands": ["target create ${workspaceFolder}/zero/zero.elf"],
+      "processCreateCommands": ["gdb-remote localhost:3333"],
+      "sourceMap": { "/Users/gustavocampos/develop/nanoemu/examples/zero": "${workspaceFolder}/zero" },
+      "preLaunchTask": "edb --gdb: zero"
+    },
+    {
+      "name": "lldb: Due (lldb + edb --gdb)",
+      "type": "lldb",
+      "request": "custom",
+      "targetCreateCommands": ["target create ${workspaceFolder}/due/due.elf"],
+      "processCreateCommands": ["gdb-remote localhost:3333"],
+      "sourceMap": { "/Users/gustavocampos/develop/nanoemu/examples/due": "${workspaceFolder}/due" },
+      "preLaunchTask": "edb --gdb: due"
     }
   ]
 }
