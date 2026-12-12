@@ -29,6 +29,7 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 
 | Date | Change |
 |---|---|
+| 2026-12-12 | **VS Code gdb configurations: cppdbg starts and stops edb** (found by testing "gdb: Zero" in VS Code: a false "Errors exist after running preLaunchTask" dialog, and the server left running after Stop). Cause, read in VS Code's debug task runner: a background preLaunchTask ends with no exit code, so VS Code starts the session only if the workspace has no error marker at all; any IntelliSense error (`Arduino.h` not found) blocks it. `examples/.vscode` "gdb: ..." configurations now use `debugServerPath` = edb, `debugServerArgs` = `--gdb 3333 --board B file`, `serverStarted` = "waiting for gdb on" (stderr, `filterStderr`): no task, and edb ends with the session (E21). The "lldb: ..." configurations keep the server task (CodeLLDB has no server launcher); the tasks for Nano, Mega, ATtiny2313 (gdb only) are removed, and the background matcher key `activesBegins` is corrected to `activeBegins`. README 3b / 3c rewritten. |
 | 2026-12-12 | **CI fixed** (Ubuntu job red since `8437daf`): GCC's `-Werror=misleading-indentation` flagged `if (...) x; continue;` on one line in the CFA `expression` rule (`dwarf.h`); clang does not warn. Split to one statement per line, no behaviour change. CI run 48988442442: Ubuntu and macOS green. |
 | 2026-12-12 | **A pointer to a struct expands to its members** (found by Gustavo's test in VS Code's window, atomicx2 on the Zero: `this` showed `0x20007DE4` with nothing to open, where gdb front ends show the object). `Session::expandable` / `children` accept a non-null pointer or reference to a struct or union; its children are the members of the object it points to, read from memory, and can be changed (E20). Shared by the DAP adapter (VS Code's Variables pane, Watch) and the TUI's Locals. Test: `bin/test_edb` 134 (3 new; 2 fail before); through DAP on atomicx2's four builds, `this` → `_counter = 1000`. |
 | 2026-12-12 | **Members of `this`** (found while adding atomicx2's debug configurations: inside `MyThreadItem::run()`, `_counter` gave "No symbol"). In a member function a name not found among the locals is looked up as `this->name`, before statics and globals, as in C++ (E19), so `print`, hover, Watch and `set var` work on members; `this` is shown among the arguments (gdb does). Test: `tests/member/` (a C++ class on the Nano), `bin/test_edb` 131 (6 new; 3 fail before). |
@@ -658,6 +659,11 @@ without it, unless marked).
 | R8 | a blank line in `source` / `-x` repeated the previous command | blank lines are skipped in scripts | by reading |
 | R9 | `D` left the target halted (the protocol says it resumes); `"\ud800\u0041"` lost the `A`; DAP data breakpoints and `setVariable` on registers used frame 0 | detach removes gdb's breakpoints and resumes; the second escape is kept; an outer frame's variable gets the `dataId` `@FRAME:expr`; registers are written in frame 0 only | dap outer: the ISR's `buf[0]` watched from `leaf` (4 checks); the rest by reading |
 | R10 | found while testing S6: `detail::strf` cut every text at 1023 bytes | formatted again at its exact size | 800 deep in one packet |
+
+**E21** (2026-12-12). A gdb front end in VS Code (cppdbg) starts `edb --gdb` itself through `debugServerPath` and
+ends it with the session; the ready line "waiting for gdb on" is on stderr. Rejected: a background preLaunchTask
+(VS Code judges it by the whole workspace's error markers and leaves the server running); a new edb option to
+fork once listening (a change to edb for what the IDE already offers).
 
 **E20** (2026-12-12). A pointer (or reference) to a struct or union with members expands to the members of
 `*pointer`, one level per expansion, as VS Code shows it with gdb; a null pointer, a pointer whose bytes are not

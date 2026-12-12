@@ -581,41 +581,21 @@ file" > edb, or Add Configuration... > "edb: Arduino Zero" and the other snippet
 ### 3b. VS Code with gdb (cppdbg)
 
 This is for people who want their own gdb, or a gdb-based IDE setup. It needs the Microsoft C/C++ extension
-(`ms-vscode.cpptools`) and the board's gdb (see the table in [section 2](#2-the-gdb-server)). A task starts
-`edb --gdb 3333` first; then cppdbg connects gdb to it.
+(`ms-vscode.cpptools`) and the board's gdb (see the table in [section 2](#2-the-gdb-server)). cppdbg starts
+`edb --gdb 3333` itself (`debugServerPath`), waits for its "waiting for gdb on" line, connects gdb to it, and stops
+edb when the debug session ends. No task is needed.
 
 ```mermaid
 flowchart LR
-  F5["F5"] --> T["preLaunchTask<br/>edb --gdb 3333 --board B fw.elf"]
-  T -->|"prints 'waiting for gdb on'"| C["cppdbg starts gdb"]
-  C -->|"target remote localhost:3333"| T
+  F5["F5"] --> C["cppdbg starts<br/>edb --gdb 3333 --board B fw.elf"]
+  C -->|"stderr: 'waiting for gdb on'"| G["cppdbg starts gdb"]
+  G -->|"target remote localhost:3333"| C
+  X["Stop"] -->|"cppdbg ends edb"| C
 ```
 
 `examples/.vscode/` has these ready for every board: "gdb: Zero", "gdb: Due" (arm-none-eabi-gdb) and
-"gdb: Nano", "gdb: Mega 2560", "gdb: ATtiny2313" (avr-gdb). For your own sketch, two files:
-
-`.vscode/tasks.json`: starts edb as the server (change `--board` and the file per board):
-
-```jsonc
-{
-  "version": "2.0.0",
-  "tasks": [
-    {
-      "label": "edb --gdb: zero",
-      "type": "process",
-      "command": "/path/to/arduinoEmu/edb",
-      "args": ["--gdb", "3333", "--board", "zero", "${workspaceFolder}/build/my_sketch.ino.elf"],
-      "isBackground": true,
-      "problemMatcher": {
-        "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 },
-        "background": { "activesBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" }
-      }
-    }
-  ]
-}
-```
-
-`.vscode/launch.json`: connects gdb to it:
+"gdb: Nano", "gdb: Mega 2560", "gdb: ATtiny2313" (avr-gdb). For your own sketch, `.vscode/launch.json` (change
+`--board` and the file per board):
 
 ```jsonc
 {
@@ -630,7 +610,10 @@ flowchart LR
       "MIMode": "gdb",
       "miDebuggerPath": "arm-none-eabi-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: zero",
+      "debugServerPath": "/path/to/arduinoEmu/edb",
+      "debugServerArgs": "--gdb 3333 --board zero \"${workspaceFolder}/build/my_sketch.ino.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}" }]
     }
@@ -638,7 +621,7 @@ flowchart LR
 }
 ```
 
-| Board | `--board` in the task | `miDebuggerPath` |
+| Board | `--board` | `miDebuggerPath` |
 |---|---|---|
 | Nano | `nano` | `avr-gdb` |
 | Mega 2560 | `mega` | `avr-gdb` |
@@ -649,16 +632,42 @@ flowchart LR
 gdb looks for sources at the path stored in the `.elf` when it was built. `directory` adds the folder to search
 when the sketch has moved since; edb's own adapter (3a) matches by file name and needs none of this.
 
-To debug in the TUI and VS Code at once: drop `preLaunchTask`, start `./arduinoemu --gdb 3333 fw.elf` (or press
-`G` in the TUI), then press F5. To debug a board on another machine: set `miDebuggerServerAddress` to
-`host:3333` (see [From another machine](#2-the-gdb-server)). The task keeps running between debug sessions;
-Terminal > Terminate Task stops it.
+To build the sketch first, add `"preLaunchTask"` with a task that compiles and ends (`arduino-cli compile ...`).
+Do not start the server from a background task: VS Code then shows "Errors exist after running preLaunchTask"
+whenever any file in the workspace has an error marker (for example an IntelliSense "cannot open source file
+Arduino.h"), because a background task has no exit code to judge by.
+
+To debug in the TUI and VS Code at once: remove the four `debugServer*` / `serverStarted` / `filterStderr` lines,
+start `./arduinoemu --gdb 3333 fw.elf` (or press `G` in the TUI), then press F5. To debug a board on another
+machine: the same, with `miDebuggerServerAddress` set to `host:3333` (see [From another machine](#2-the-gdb-server)).
 
 ### 3c. VS Code with lldb (CodeLLDB)
 
 This is for lldb users, on the **Zero and Due** only (lldb has no AVR support). It needs the CodeLLDB extension
-(`vadimcn.vscode-lldb`), which ships its own lldb. The same `edb --gdb` task starts first; then lldb connects with
-`gdb-remote`. `examples/.vscode/` has "lldb: Zero" and "lldb: Due". For your own sketch, use the task from 3b and:
+(`vadimcn.vscode-lldb`), which ships its own lldb. CodeLLDB cannot start a server, so a task starts `edb --gdb`
+first; then lldb connects with `gdb-remote`. `examples/.vscode/` has "lldb: Zero" and "lldb: Due". For your own
+sketch, `.vscode/tasks.json`:
+
+```jsonc
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "edb --gdb: zero",
+      "type": "process",
+      "command": "/path/to/arduinoEmu/edb",
+      "args": ["--gdb", "3333", "--board", "zero", "${workspaceFolder}/build/my_sketch.ino.elf"],
+      "isBackground": true,
+      "problemMatcher": {
+        "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 },
+        "background": { "activeBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" }
+      }
+    }
+  ]
+}
+```
+
+and in `.vscode/launch.json`:
 
 ```jsonc
 {
@@ -673,6 +682,10 @@ This is for lldb users, on the **Zero and Due** only (lldb has no AVR support). 
 
 Add `"sourceMap": { "/path/it/was/built/at": "${workspaceFolder}" }` if the sketch has moved since it was built
 (the examples need one; their `.elf` files were built in another folder).
+
+Because the server comes from a background task, VS Code shows "Errors exist after running preLaunchTask" when
+any file in the workspace has an error marker; "Debug Anyway" carries on. The server keeps running between debug
+sessions (lldb can connect again); Terminal > Terminate Task stops it.
 
 | Debugger in VS Code | Extension | Nano | Mega | ATtiny2313 | Zero | Due |
 |---|---|---|---|---|---|---|

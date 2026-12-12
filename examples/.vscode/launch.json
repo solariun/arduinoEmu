@@ -4,9 +4,11 @@
   // "edb: ..."  the edb debugger itself (make vscode installs the extension that adds the "edb" type): breakpoints
   //             in the .ino, Variables, Watch, Call Stack, Disassembly, Memory, Debug Console with edb's commands.
   // "gdb: ..."  the Microsoft C/C++ extension (cppdbg) driving arm-none-eabi-gdb / avr-gdb, connected to
-  //             "edb --gdb 3333", which tasks.json starts first. For people who want their own gdb.
+  //             "edb --gdb 3333", which cppdbg starts itself (debugServerPath) and stops when the session
+  //             ends. For people who want their own gdb.
   //             "directory" tells gdb where the sources are (the .elf files keep the path they were built at).
-  // "lldb: ..." the CodeLLDB extension (vadimcn.vscode-lldb) driving lldb, connected to the same "edb --gdb 3333".
+  // "lldb: ..." the CodeLLDB extension (vadimcn.vscode-lldb) driving lldb, connected to "edb --gdb 3333",
+  //             which tasks.json starts first (CodeLLDB cannot start a server).
   //             ARM boards only: lldb has no AVR support. "sourceMap" maps the path the .elf was built at to here.
   "version": "0.2.0",
   "configurations": [
@@ -67,7 +69,10 @@
       "MIMode": "gdb",
       "miDebuggerPath": "arm-none-eabi-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: zero",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board zero \"${workspaceFolder}/zero/zero.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/zero" }]
     },
@@ -80,7 +85,10 @@
       "MIMode": "gdb",
       "miDebuggerPath": "arm-none-eabi-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: due",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board due \"${workspaceFolder}/due/due.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/due" }]
     },
@@ -93,7 +101,10 @@
       "MIMode": "gdb",
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: nano",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board nano \"${workspaceFolder}/demo/demo.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/demo" }]
     },
@@ -106,7 +117,10 @@
       "MIMode": "gdb",
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: mega",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board mega \"${workspaceFolder}/mega/mega.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/mega" }]
     },
@@ -119,7 +133,10 @@
       "MIMode": "gdb",
       "miDebuggerPath": "avr-gdb",
       "miDebuggerServerAddress": "localhost:3333",
-      "preLaunchTask": "edb --gdb: attiny2313",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board attiny2313 \"${workspaceFolder}/attiny2313/tiny.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/attiny2313" }]
     },
