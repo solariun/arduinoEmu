@@ -1,5 +1,5 @@
-// arduinoEmu - Arduino Nano (ATmega328P), Arduino Mega (ATmega2560), ATtiny2313, Arduino Zero (ATSAMD21G18A) and
-// Arduino Due (ATSAM3X8E) emulator with a terminal debugger.
+// arduinoEmu - Arduino Nano (ATmega328P), Arduino Mega (ATmega2560), ATtiny2313, Arduino Zero (ATSAMD21G18A),
+// Arduino Due (ATSAM3X8E) and Blue Pill (STM32F103C8) emulator with a terminal debugger.
 // ATtiny2313 support and --freq: contributed by Alissa Fujimoto (feat/attiny2313).
 //
 // C++11, no third-party libraries; the user interface is built with Graphicx (external/Graphicx).
@@ -27,9 +27,11 @@ static void usage(const char *p) {
             "usage: %s [options] firmware.{bin,hex,elf}\n"
             "  --mcu TYPE   nano / atmega328p (default), mega / atmega2560, attiny2313 (also for the attiny2313a),\n"
             "               zero / samd21 / atsamd21g18a (Arduino Zero, 48 MHz Cortex-M0+),\n"
-            "               due / sam3x8e / atsam3x8e (Arduino Due, 84 MHz Cortex-M3);\n"
+            "               due / sam3x8e / atsam3x8e (Arduino Due, 84 MHz Cortex-M3),\n"
+            "               bluepill / stm32f103 / stm32f103c8 (Blue Pill, 72 MHz Cortex-M3);\n"
             "               an .elf selects its board by itself (avr5 Nano, avr6 Mega, avr25 ATtiny2313, ARM by its\n"
-            "               load address: Due at 0x80000, else Zero), and so does the .elf next to a .hex or .bin;\n"
+            "               load address: Due at 0x80000, Blue Pill at 0x08000000, else Zero), and so does the .elf\n"
+            "               next to a .hex or .bin;\n"
             "               otherwise the Nano. The Board menu in the TUI switches at run time.\n"
             "               A Zero .bin is placed after its 8K bootloader\n"
             "  --freq HZ    (AVR boards) CPU clock, e.g. 20M, 8M or 16000000 (default 16M)\n"
@@ -82,7 +84,8 @@ int main(int argc, char **argv) {
         else if (a == "--mcu" && i + 1 < argc) {
             board = arduinoemu::find_board(argv[++i]);
             if (board < 0) {
-                fprintf(stderr, "--mcu: atmega328p (nano), atmega2560 (mega), attiny2313 / attiny2313a, zero (atsamd21g18a) or due (atsam3x8e)\n");
+                fprintf(stderr, "--mcu: atmega328p (nano), atmega2560 (mega), attiny2313 / attiny2313a, zero (atsamd21g18a), due (atsam3x8e)\n"
+                                "       or bluepill (stm32f103c8)\n");
                 return 1;
             }
         } else if (a == "--freq" && i + 1 < argc) {

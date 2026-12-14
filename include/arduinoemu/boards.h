@@ -12,15 +12,18 @@ extern const char *const PIN_NAME_2313[18];
 extern const char *const PIN_NAME_2560[70];
 extern const char *const PIN_NAME_ZERO[27];
 extern const char *const PIN_NAME_DUE[70];
+extern const char *const PIN_NAME_BLUEPILL[35];
 extern const char *const IRQ_NAMES_328P[26];
 extern const char *const IRQ_NAMES_2313[19];
 extern const char *const IRQ_NAMES_2560[57];
 extern const char *const IRQ_NAMES_ZERO[16 + 28];
 extern const char *const IRQ_NAMES_DUE[16 + 45];
+extern const char *const IRQ_NAMES_BLUEPILL[16 + 43];
 
 std::unique_ptr<Machine> make_avr(Board b, const Options &o);
 std::unique_ptr<Machine> make_samd21(const Options &o);
 std::unique_ptr<Machine> make_sam3x(const Options &o);
+std::unique_ptr<Machine> make_stm32f1(const Options &o);
 
 } // namespace arduinoemu
 

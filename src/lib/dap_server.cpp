@@ -328,7 +328,7 @@ void DapServer::handle(const Value &req) {
         }
         if (!board.empty()) {
             int b = find_board(board);
-            if (b < 0) { respond(req, false, Value::object(), "unknown board \"" + board + "\": nano, mega, attiny2313, zero, due"); return; }
+            if (b < 0) { respond(req, false, Value::object(), "unknown board \"" + board + "\": nano, mega, attiny2313, zero, due, bluepill"); return; }
             if (b != (int)m.board.id && !S.switch_board((Board)b, err, false)) { respond(req, false, Value::object(), err); return; }
         }
         if (!program.empty() && program != S.fw_path) {

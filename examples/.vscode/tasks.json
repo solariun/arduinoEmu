@@ -7,6 +7,7 @@
   "version": "2.0.0",
   "tasks": [
     { "label": "edb --gdb: zero", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "zero", "${workspaceFolder}/zero/zero.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activeBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
-    { "label": "edb --gdb: due", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "due", "${workspaceFolder}/due/due.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activeBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } }
+    { "label": "edb --gdb: due", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "due", "${workspaceFolder}/due/due.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activeBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } },
+    { "label": "edb --gdb: bluepill", "type": "process", "command": "${workspaceFolder}/../edb", "args": ["--gdb", "3333", "--board", "bluepill", "${workspaceFolder}/bluepill/bluepill.elf"], "isBackground": true, "problemMatcher": { "pattern": { "regexp": "^edb: (cannot .*)$", "message": 1 }, "background": { "activeBegins": true, "beginsPattern": "^", "endsPattern": "waiting for gdb on" } } }
   ]
 }

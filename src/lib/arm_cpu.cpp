@@ -45,6 +45,8 @@ void Cpu::reset() {
     aircr_prigroup = 0;
     st_csr = st_rvr = 0;
     st_base = cycles; st_start = 0;
+    demcr = dwt_ctrl = dwt_hold = 0;
+    dwt_base = cycles;
     st_next = UINT64_MAX;
     next_event = bus_next < st_next ? bus_next : st_next;
     excl_addr = 0xFFFFFFFF;
@@ -83,6 +85,14 @@ uint32_t Cpu::read(uint32_t a, int size) {
         uint32_t w = scs_read(a & ~3u);
         return size == 4 ? w : (w >> (8 * (a & 3))) & (size == 2 ? 0xFFFF : 0xFF);
     }
+    uint32_t bw;
+    int bb;
+    if (bitband(a, bw, bb)) return (read(bw, 4) >> bb) & 1;
+    if (profile == V7M && a >= DWT_BASE && a < DWT_END) {
+        uint32_t w = (a & ~3u) == DWT_CTRL ? dwt_ctrl : (a & ~3u) == DWT_CYCCNT ? dwt_cyccnt() : 0;
+        return size == 4 ? w : (w >> (8 * (a & 3))) & (size == 2 ? 0xFFFF : 0xFF);
+    }
+    bus.sync(cycles);
     return bus.read(a, size);
 }
 
@@ -107,7 +117,16 @@ void Cpu::write(uint32_t a, uint32_t val, int size) {
         }
         return;
     }
+    uint32_t bw;
+    int bb;
+    if (bitband(a, bw, bb)) {                  // read-modify-write of the target word, as the bus matrix does
+        uint32_t w = read(bw, 4);
+        write(bw, (val & 1) ? w | (1u << bb) : w & ~(1u << bb), 4);
+        return;
+    }
+    if (profile == V7M && a >= DWT_BASE && a < DWT_END) { if (size == 4) dwt_write(a, val); return; }
     if (a - flash_base < flash.size()) return; // flash is written by the controller's commands only
+    bus.sync(cycles);
     bus.write(a, val, size);
 }
 
@@ -115,6 +134,31 @@ uint16_t Cpu::fetch16(uint32_t a) {
     uint32_t o = a - flash_base;
     if (o < flash.size() && o + 1 < flash.size()) return (uint16_t)(flash[o] | flash[o + 1] << 8);
     return (uint16_t)read(a, 2);
+}
+
+// ------------------------------------------------------------------ bit-band (ARMv7-M, S8)
+// alias word n of a region maps to bit (n % 32) of target word (n / 32): word = target + (offset / 32) & ~3,
+// bit = (offset / 4) % 32
+bool Cpu::bitband(uint32_t a, uint32_t &word, int &bit) const {
+    if (profile != V7M) return false;
+    uint32_t off;
+    if (a - BB_SRAM < BB_ALIAS_SIZE) { off = a - BB_SRAM; word = BB_SRAM_TARGET; }
+    else if (a - BB_PERIPH < BB_ALIAS_SIZE) { off = a - BB_PERIPH; word = BB_PERIPH_TARGET; }
+    else return false;
+    word += (off >> 5) & ~3u;
+    bit = (int)((off >> 2) & 31);
+    return true;
+}
+
+// ------------------------------------------------------------------ DWT cycle counter (ARMv7-M, S6)
+uint32_t Cpu::dwt_cyccnt() const { return dwt_counting() ? (uint32_t)(cycles - dwt_base) : dwt_hold; }
+void Cpu::dwt_write(uint32_t a, uint32_t v) {
+    uint32_t now = dwt_cyccnt();
+    if (a == DWT_CTRL) dwt_ctrl = v & DWT_CYCCNTENA;   // the other DWT features (comparators, trace) are not modelled
+    else if (a == DWT_CYCCNT) now = v;
+    else return;
+    dwt_hold = now;
+    dwt_base = cycles - now;
 }
 
 // ------------------------------------------------------------------ SysTick
@@ -142,7 +186,7 @@ void Cpu::service_events() {
             }
         }
         next_event = bus_next < st_next ? bus_next : st_next;
-        if (cycles >= bus_next) { bus_next = UINT64_MAX; bus.service(cycles); }
+        if (cycles >= bus_next) { bus_next = UINT64_MAX; bus.sync(cycles); bus.service(cycles); }
         next_event = bus_next < st_next ? bus_next : st_next;
     }
 }
@@ -196,6 +240,7 @@ uint32_t Cpu::scs_read(uint32_t a) {
     case 0xE000ED24: return shcsr;
     case 0xE000ED28: return cfsr;
     case 0xE000ED2C: return hfsr;
+    case DEMCR: return profile == V7M ? demcr : 0;
     case 0xE000E004: return (uint32_t)(num_irqs + 31) / 32 - 1; // ICTR
     }
     return 0;
@@ -253,6 +298,7 @@ void Cpu::scs_write(uint32_t a, uint32_t val) {
     case 0xE000ED24: shcsr = val; break;
     case 0xE000ED28: cfsr &= ~val; break;
     case 0xE000ED2C: hfsr &= ~val; break;
+    case DEMCR: if (profile == V7M) { uint32_t c = dwt_cyccnt(); demcr = val & DEMCR_TRCENA; dwt_hold = c; dwt_base = cycles - c; } break;
     case 0xE000EF00: if (profile == V7M) { int e = EXC_IRQ0 + (int)(val & 0x1FF); if (e < (int)pend.size()) { pend[e] = 1; dirty = true; } } break; // STIR
     }
 }
@@ -938,8 +984,9 @@ void Cpu::exec32(uint16_t h1, uint16_t h2) {
             }
             if (o1 == 1 && o2 == 1) {
                 int rm = h2 & 15;
-                if (o3 == 0 || o3 == 1) { // TBB / TBH
-                    uint32_t off = o3 ? read(base + r[rm] * 2, 2) : read(base + r[rm], 1);
+                if (o3 == 0 || o3 == 1) { // TBB / TBH: Rn = PC is the instruction + 4, not word-aligned
+                    uint32_t tb = rn == 15 ? cur + 4 : r[rn];
+                    uint32_t off = o3 ? read(tb + r[rm] * 2, 2) : read(tb + r[rm], 1);
                     branch(cur + 4 + off * 2);
                     extra += 1;
                     return;

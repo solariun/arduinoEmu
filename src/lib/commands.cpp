@@ -55,7 +55,7 @@ const Alias ALIASES[] = {
 struct Help { const char *name, *text; };
 const Help HELP[] = {
     {"file", "file FW         load firmware (.elf / .hex / .bin) and stop at reset"},
-    {"board", "board NAME      switch board: nano, mega, attiny2313, zero, due"},
+    {"board", "board NAME      switch board: nano, mega, attiny2313, zero, due, bluepill"},
     {"run", "run             restart from reset and run (r)"},
     {"start", "start           restart and stop at main()"},
     {"continue", "continue [N]    run until a breakpoint, a watchpoint or Ctrl-C (c); N: ignore this breakpoint N-1 times"},
@@ -599,7 +599,7 @@ bool Commands::execute(const std::string &line0, std::string &out) {
     if (cmd == "board") {
         if (a.empty()) { out += info("board", ""); return true; }
         int b = find_board(a[0]);
-        if (b < 0) { out += "unknown board " + a[0] + ": nano, mega, attiny2313, zero, due\n"; return true; }
+        if (b < 0) { out += "unknown board " + a[0] + ": nano, mega, attiny2313, zero, due, bluepill\n"; return true; }
         if (!S.switch_board((Board)b, err)) out += err + "\n";
         else out += info("board", "");
         return true;

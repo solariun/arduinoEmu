@@ -32,8 +32,8 @@ void on_sigint(int) { g_interrupt = true; }
 void usage(const char *p) {
     fprintf(stderr,
             "usage: %s [options] [firmware.{elf,hex,bin}]\n"
-            "  gdb-like debugger for the arduinoEmu boards: Nano, Mega 2560, ATtiny2313, Zero, Due\n"
-            "  --board B       nano, mega, attiny2313, zero, due (default: from the .elf, else nano); --mcu is the same\n"
+            "  gdb-like debugger for the arduinoEmu boards: Nano, Mega 2560, ATtiny2313, Zero, Due, Blue Pill\n"
+            "  --board B       nano, mega, attiny2313, zero, due, bluepill (default: from the .elf, else nano); --mcu too\n"
             "  -x FILE         run edb commands from FILE (after loading the firmware)\n"
             "  -ex CMD         run one command (repeatable, in order with -x)\n"
             "  -batch          run -x / -ex and quit (a run command waits for the program to stop)\n"
@@ -133,7 +133,7 @@ int main(int argc, char **argv) {
         bool more = i + 1 < argc;
         if ((a == "--board" || a == "--mcu") && more) {
             board = find_board(argv[++i]);
-            if (board < 0) { fprintf(stderr, "--board: nano, mega, attiny2313, zero or due\n"); return 1; }
+            if (board < 0) { fprintf(stderr, "--board: nano, mega, attiny2313, zero, due or bluepill\n"); return 1; }
         } else if (a == "-x" && more) pre.push_back(std::make_pair('x', std::string(argv[++i])));
         else if ((a == "-ex" || a == "--ex" || a == "-e") && more) pre.push_back(std::make_pair('e', std::string(argv[++i])));
         else if (a == "-batch" || a == "--batch") batch = true;

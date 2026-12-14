@@ -54,6 +54,13 @@ const char *const PIN_NAME_DUE[70] = {
     "D52", "D53", "A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9", "A10", "A11", "DAC0", "DAC1", "CANRX",
     "CANTX"};
 
+// Blue Pill: the STM32duino variant's Arduino pin order (variant_PILL_F103Cx.h): 0..16 the left header, 17..19
+// PC13..15, A0..A9 = 20..29, then PB10, PB11, PB2 (BOOT1), PA13 / PA14 (SWD)
+const char *const PIN_NAME_BLUEPILL[35] = {
+    "PB9", "PB8", "PB7", "PB6", "PB5", "PB4", "PB3", "PA15", "PA12", "PA11", "PA10", "PA9", "PA8", "PB15", "PB14",
+    "PB13", "PB12", "PC13", "PC14", "PC15", "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7", "PB0", "PB1",
+    "PB10", "PB11", "PB2", "PA13", "PA14"};
+
 #define CORTEX_M_EXC "-", "Reset", "NMI", "HardFault", "MemManage", "BusFault", "UsageFault", "-", "-", "-", "-", \
                      "SVCall", "DebugMon", "-", "PendSV", "SysTick"
 
@@ -67,5 +74,12 @@ const char *const IRQ_NAMES_DUE[16 + 45] = {
     "PIOC", "PIOD", "-", "-", "USART0", "USART1", "USART2", "USART3", "HSMCI", "TWI0", "TWI1", "SPI0", "-", "SSC",
     "TC0", "TC1", "TC2", "TC3", "TC4", "TC5", "TC6", "TC7", "TC8", "PWM", "ADC", "DACC", "DMAC", "UOTGHS", "TRNG",
     "EMAC", "CAN0", "CAN1"};
+
+// STM32F103 medium density (RM0008 table 63)
+const char *const IRQ_NAMES_BLUEPILL[16 + 43] = {
+    CORTEX_M_EXC, "WWDG", "PVD", "TAMPER", "RTC", "FLASH", "RCC", "EXTI0", "EXTI1", "EXTI2", "EXTI3", "EXTI4",
+    "DMA1_1", "DMA1_2", "DMA1_3", "DMA1_4", "DMA1_5", "DMA1_6", "DMA1_7", "ADC1_2", "USB_HP", "USB_LP", "CAN_RX1",
+    "CAN_SCE", "EXTI9_5", "TIM1_BRK", "TIM1_UP", "TIM1_TRG", "TIM1_CC", "TIM2", "TIM3", "TIM4", "I2C1_EV", "I2C1_ER",
+    "I2C2_EV", "I2C2_ER", "SPI1", "SPI2", "USART1", "USART2", "USART3", "EXTI15_10", "RTCAlarm", "USBWakeUp"};
 
 } // namespace arduinoemu

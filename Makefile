@@ -1,4 +1,4 @@
-# arduinoEmu - Arduino Nano / Mega / ATtiny2313 / Zero / Due emulator with a terminal debugger (C++11; UI: Graphicx).
+# arduinoEmu - Arduino Nano / Mega / ATtiny2313 / Zero / Due / Blue Pill emulator with a terminal debugger (C++11; UI: Graphicx).
 #
 #   make            arduinoemu and edb (and build/lib/libarduinoemu.a, build/lib/libgraphicx.a); first fetches /
 #                   updates the submodules (recursively): make UPDATE=0 leaves them alone

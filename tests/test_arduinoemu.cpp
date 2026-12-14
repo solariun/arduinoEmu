@@ -7,6 +7,7 @@
 //     make test
 //     ARDUINOEMU_SHOTS=/some/dir ./bin/test_arduinoemu   # also saves screenshots of the UI as PNG
 #include "../src/ui_util.h"
+#include "arduinoemu/arm_machine.h"
 #include "arduinoemu/avr.h"
 #include "../src/scope.h"
 #include "../src/watch.h"
@@ -269,14 +270,16 @@ static void test_mcus() {
 }
 
 // ----------------------------------------------------------------- ARM boards
-// The same sketch on the Arduino Zero and the Arduino Due (examples/zero, examples/due): "ready", an echo of
-// each received byte, and every 100 ms millis(), analogRead(A0) and the presses counted by the D2 interrupt;
-// D13 blinks, D9 has analogWrite(9, 64).
+// The same sketch on the Arduino Zero, the Arduino Due and the Blue Pill (examples/zero, due, bluepill): "ready", an
+// echo of each received byte, and every 100 ms millis(), analogRead(A0) and the presses counted by the button's
+// interrupt; the LED blinks, the PWM pin has analogWrite(pin, 64).
 struct ArmBoard {
     Board id;
     const char *elf, *bin, *hex;
-    double pwm_hz;        // D9: the Zero's TCC1 at 48 MHz / 65536; the Due's PWM channel at its core's 1 kHz
+    double pwm_hz;        // the Zero's TCC1 at 48 MHz / 65536; the Due's PWM and the Blue Pill's TIM1 at their cores' 1 kHz
     double vref;
+    int pwm_pin, led_pin, button_pin;   // Arduino pin numbers: D9 / D13 / D2, the Blue Pill's PA8 / PC13 / PB12
+    const char *half;                   // the line at half scale: STM32duino maps 12 bits to 10 as ((v + 1) >> 2) - 1
 };
 
 static void test_arm_board(const ArmBoard &a) {
@@ -293,26 +296,28 @@ static void test_arm_board(const ArmBoard &a) {
     std::string out = m->txout;
     check(out.compare(0, 7, "ready\r\n") == 0 && out.find("echo:a") != std::string::npos && out.find("echo:b") != std::string::npos,
           strf("%s: serial println and echo", nm), out.substr(0, 60));
-    check(out.find("t=100 a0=512 v=1.65 high presses=0") != std::string::npos && out.find("t=200 ") != std::string::npos,
+    check(out.find(strf("t=100 %s presses=0", a.half)) != std::string::npos && out.find("t=200 ") != std::string::npos,
           strf("%s: millis() and analogRead(A0) at half scale", nm), out.substr(0, 160));
     SerialInfo con = m->serial_ports()[0];
     check(con.name == "Serial" && std::fabs(con.baud - 115200) / 115200 < 0.02, strf("%s: Serial at 115200 baud", nm),
           strf("%s %g", con.name.c_str(), con.baud));
     double f = 0, du = 0;
-    m->measure(9, m->cycles - (uint64_t)(0.1 * m->f_cpu), m->cycles, f, du);
-    check(std::fabs(f - a.pwm_hz) / a.pwm_hz < 0.01 && std::fabs(du - 64.0 / 255) < 0.01 && m->pin_mode(9) == "PWM",
-          strf("%s: analogWrite(9, 64) is PWM at 25 %%", nm), strf("%g Hz %g", f, du));
-    check(m->pcount[13] >= 2 && m->pin_mode(13) == "OUT", strf("%s: D13 blinks", nm), strf("%llu edges", (unsigned long long)m->pcount[13]));
-    // the button on D2 (INPUT_PULLUP, FALLING): press it once
-    m->ext[2] = 0;
+    m->measure(a.pwm_pin, m->cycles - (uint64_t)(0.1 * m->f_cpu), m->cycles, f, du);
+    check(std::fabs(f - a.pwm_hz) / a.pwm_hz < 0.01 && std::fabs(du - 64.0 / 255) < 0.01 && m->pin_mode(a.pwm_pin) == "PWM",
+          strf("%s: analogWrite(%s, 64) is PWM at 25 %%", nm, BOARDS[a.id].pin_names[a.pwm_pin]), strf("%g Hz %g", f, du));
+    check(m->pcount[a.led_pin] >= 2 && m->pin_mode(a.led_pin) == "OUT", strf("%s: the LED (%s) blinks", nm, BOARDS[a.id].pin_names[a.led_pin]),
+          strf("%llu edges", (unsigned long long)m->pcount[a.led_pin]));
+    // the button (INPUT_PULLUP, FALLING): press it once
+    m->ext[a.button_pin] = 0;
     m->pins_changed();
     run(*m, 0.01);
-    m->ext[2] = -1;
+    m->ext[a.button_pin] = -1;
     m->pins_changed();
     m->adcv[0] = ADC_FULL;   // A0 at the board's VDD
     m->txout.clear();
     run(*m, 0.2);
-    check(m->txout.find("presses=1") != std::string::npos, strf("%s: the D2 interrupt counts one press", nm), m->txout.substr(0, 80));
+    check(m->txout.find("presses=1") != std::string::npos, strf("%s: the button interrupt (%s) counts one press", nm, BOARDS[a.id].pin_names[a.button_pin]),
+          m->txout.substr(0, 80));
     check(m->txout.find(strf("a0=1023 v=%.2f", a.vref)) != std::string::npos, strf("%s: analogRead(A0) at full scale", nm), m->txout.substr(0, 80));
     check(m->event.empty() && !m->paused, strf("%s: no fault", nm), m->event);
     // the same sketch from the .bin (and the .hex) gives the same first second of output
@@ -323,18 +328,110 @@ static void test_arm_board(const ArmBoard &a) {
         check(b->load(path, err, size), strf("%s: load %s", nm, path), err);
         b->reset(true);
         run(*b, 0.25);
-        check(b->txout.compare(0, 7, "ready\r\n") == 0 && b->txout.find("t=200 a0=512 v=1.65 high presses=0") != std::string::npos,
+        check(b->txout.compare(0, 7, "ready\r\n") == 0 && b->txout.find(strf("t=200 %s presses=0", a.half)) != std::string::npos,
               strf("%s: %s runs like the .elf", nm, k ? ".hex" : ".bin"), b->txout.substr(0, 40));
     }
 }
 
+// The Blue Pill's chip and core pieces the sketch does not show on its own (spec §11): the DWT cycle counter, bit-band
+// aliases in SRAM and peripherals, RCC ready bits, a timer's update interrupt flag, a USART's baud from its bus clock
+static void test_stm32_core() {
+    std::unique_ptr<Machine> m = create_machine(BOARD_BLUEPILL);
+    std::string err;
+    int size = 0;
+    check(m->load("examples/bluepill/bluepill.elf", err, size), "Blue Pill: load", err);
+    m->reset(true);
+    ArmMachine &am = static_cast<ArmMachine &>(*m);
+    arm::Cpu &c = am.cpu;
+    const uint32_t DEMCR = 0xE000EDFC, DWT_CTRL = 0xE0001000, DWT_CYCCNT = 0xE0001004;
+    c.write(DWT_CYCCNT, 0, 4);
+    c.write(DWT_CTRL, 1, 4);
+    uint32_t off = c.read(DWT_CYCCNT, 4);
+    c.write(DEMCR, 1u << 24, 4);
+    m->run_until(m->cycles + 1000);
+    uint32_t on = c.read(DWT_CYCCNT, 4);
+    check(off == 0 && on >= 1000 && on < 1100, "Blue Pill: DWT CYCCNT counts core cycles once DEMCR.TRCENA is set", strf("%u %u", off, on));
+    const uint32_t SRAM_WORD = 0x20004000, SRAM_BIT = 5, PERIPH_ALIAS_PLLON = 0x42420060, RCC_CR = 0x40021000;
+    c.write(SRAM_WORD, 0, 4);
+    c.write(0x22000000 + (SRAM_WORD - 0x20000000) * 32 + SRAM_BIT * 4, 1, 4);
+    check(c.read(SRAM_WORD, 4) == 1u << SRAM_BIT && c.read(0x22000000 + (SRAM_WORD - 0x20000000) * 32 + SRAM_BIT * 4, 4) == 1,
+          "Blue Pill: an SRAM bit-band alias writes and reads one bit");
+    c.write(PERIPH_ALIAS_PLLON, 0, 4);
+    bool off_rdy = !(c.read(RCC_CR, 4) & (1u << 25));
+    c.write(PERIPH_ALIAS_PLLON, 1, 4);
+    check(off_rdy && (c.read(RCC_CR, 4) & (3u << 24)) == (3u << 24), "Blue Pill: PLLON through its bit-band alias, and PLLRDY follows it");
+    // TIM4 (APB1 x2 = 72 MHz): PSC 71, ARR 999 -> 1 kHz updates; UIF set after one period
+    const uint32_t TIM4 = 0x40000800;
+    c.write(TIM4 + 0x28, 71, 4);
+    c.write(TIM4 + 0x2C, 999, 4);
+    c.write(TIM4 + 0x14, 1, 4);      // UG
+    c.write(TIM4 + 0x10, 0, 4);      // clear UIF
+    c.write(TIM4 + 0x00, 1, 4);      // CEN
+    m->run_until(m->cycles + (uint64_t)(0.0005 * m->f_cpu));
+    bool early = c.read(TIM4 + 0x10, 4) & 1;
+    m->run_until(m->cycles + (uint64_t)(0.0006 * m->f_cpu));
+    check(!early && (c.read(TIM4 + 0x10, 4) & 1), "Blue Pill: TIM4 at PSC 71 / ARR 999 sets UIF after 1 ms, not before");
+    // the APB1 prescaler changed while TIM4 runs: /2 -> /4 halves the timer clock at once (72 -> 36 MHz: 2 ms periods)
+    {
+        const uint32_t RCC_CFGR = 0x40021004, PPRE1_MASK = 7u << 8, PPRE1_DIV4 = 5u << 8;
+        c.write(TIM4 + 0x00, 0, 4);
+        c.write(TIM4 + 0x24, 0, 4);  // CNT
+        c.write(TIM4 + 0x10, 0, 4);
+        c.write(TIM4 + 0x00, 1, 4);
+        c.write(RCC_CFGR, (c.read(RCC_CFGR, 4) & ~PPRE1_MASK) | PPRE1_DIV4, 4);
+        m->run_until(m->cycles + (uint64_t)(0.0015 * m->f_cpu));
+        bool early2 = c.read(TIM4 + 0x10, 4) & 1;
+        m->run_until(m->cycles + (uint64_t)(0.0006 * m->f_cpu));
+        check(!early2 && (c.read(TIM4 + 0x10, 4) & 1), "Blue Pill: a new APB1 prescaler slows a running TIM4 at once (2 ms, not 1)");
+    }
+    // a hostile channel number: SQR3 = 31 (no such channel, no sample-time field) converts to 0 with no undefined shift
+    {
+        const uint32_t ADC1 = 0x40012400, ADON = 1, SR_EOC = 2, NO_CHANNEL = 31;
+        c.write(ADC1 + 0x34, NO_CHANNEL, 4);
+        c.write(ADC1 + 0x08, ADON, 4);
+        c.write(ADC1 + 0x08, ADON, 4);
+        m->run_until(m->cycles + (uint64_t)(0.0001 * m->f_cpu));
+        check((c.read(ADC1, 4) & SR_EOC) && c.read(ADC1 + 0x4C, 4) == 0 && m->event.empty(), "Blue Pill: ADC channel 31 converts to 0, no fault");
+    }
+    std::unique_ptr<Machine> b = create_machine(BOARD_BLUEPILL);
+    check(b->load("examples/bluepill/bluepill.elf", err, size), "Blue Pill: load again", err);
+    b->reset(true);
+    run(*b, 0.05);
+    SerialInfo s1 = b->serial_ports()[0];
+    check(s1.tx_on && std::fabs(s1.baud - 115200) / 115200 < 0.01, "Blue Pill: USART1 (APB2) at 115200 from BRR", strf("%g", s1.baud));
+    // a peripheral the firmware starts in the middle of a run starts at the core's cycle, not at the cycle the run
+    // began (S10): the core's clock is moved ahead of Machine::cycles, as it is inside run_until, then a byte goes
+    // out on USART2 (APB1 /2: BRR 312 x 2 = 624 cycles a bit, 6240 a frame); 5000 cycles on, it is still sending
+    {
+        const uint32_t RCC_APB1ENR = 0x4002101C, USART2EN = 1u << 17, USART2 = 0x40004400, BRR_115200_APB1 = 312;
+        const uint32_t CR1_UE_TE = (1u << 13) | (1u << 3), SR_TC = 1u << 6;
+        const uint64_t AHEAD = 100000, MID_FRAME = 5000, FRAME_END = 7000;
+        arm::Cpu &bc = static_cast<ArmMachine &>(*b).cpu;
+        bc.write(RCC_APB1ENR, bc.read(RCC_APB1ENR, 4) | USART2EN, 4);
+        bc.write(USART2 + 0x08, BRR_115200_APB1, 4);
+        bc.write(USART2 + 0x0C, CR1_UE_TE, 4);
+        bc.cycles = b->cycles + AHEAD;
+        uint64_t t0 = bc.cycles;
+        bc.write(USART2 + 0x04, 'Z', 4);
+        b->run_until(t0 + MID_FRAME);
+        bool sending = !(bc.read(USART2, 4) & SR_TC);
+        b->run_until(t0 + FRAME_END);
+        check(sending && (bc.read(USART2, 4) & SR_TC), "Blue Pill: a byte written in the middle of a run takes its whole frame (S10)");
+    }
+}
+
 static void test_arm() {
-    const ArmBoard zero = {BOARD_ZERO, "examples/zero/zero.elf", "examples/zero/zero.bin", "examples/zero/zero.hex", 48e6 / 65536, 3.3};
-    const ArmBoard due = {BOARD_DUE, "examples/due/due.elf", "examples/due/due.bin", 0, 1000, 3.3};
+    static const char *const HALF = "a0=512 v=1.65 high", *const HALF_STM32 = "a0=511 v=1.65 low";
+    const ArmBoard zero = {BOARD_ZERO, "examples/zero/zero.elf", "examples/zero/zero.bin", "examples/zero/zero.hex", 48e6 / 65536, 3.3, 9, 13, 2, HALF};
+    const ArmBoard due = {BOARD_DUE, "examples/due/due.elf", "examples/due/due.bin", 0, 1000, 3.3, 9, 13, 2, HALF};
+    const ArmBoard pill = {BOARD_BLUEPILL, "examples/bluepill/bluepill.elf", "examples/bluepill/bluepill.bin", 0, 1000, 3.3, 12, 17, 16, HALF_STM32};
     test_arm_board(zero);
     test_arm_board(due);
-    check(find_board("genuino_zero") < 0 && find_board("atsamd21g18a") == BOARD_ZERO && find_board("sam3x8e") == BOARD_DUE,
-          "boards: --mcu names for the Zero and the Due");
+    test_arm_board(pill);
+    check(find_board("genuino_zero") < 0 && find_board("atsamd21g18a") == BOARD_ZERO && find_board("sam3x8e") == BOARD_DUE &&
+          find_board("bluepill") == BOARD_BLUEPILL && find_board("STM32F103C8") == BOARD_BLUEPILL,
+          "boards: --mcu names for the Zero, the Due and the Blue Pill");
+    test_stm32_core();
 }
 
 static void test_ui() {
@@ -515,11 +612,14 @@ static void test_ui() {
     check(tree_has(d.localsT.root, "statics") && tree_has(d.localsT.root, "loop()::step = "), "locals: the function's statics", tree_text(d.localsT.root));
     shot(d.app, "mega");
 
-    // ---- the Zero and the Due in the debugger: board picture, registers, a struct local at a breakpoint
-    const struct { Board b; const char *elf, *line, *chip, *title; } arm[2] = {
-        {BOARD_ZERO, "examples/zero/zero.elf", "zero.ino:48", "ATSAMD21G18A", "ARDUINO ZERO"},
-        {BOARD_DUE, "examples/due/due.elf", "due.ino:48", "ATSAM3X8E", "ARDUINO DUE"}};
-    for (int k = 0; k < 2; k++) {
+    // ---- the Zero, the Due and the Blue Pill in the debugger: board picture, registers, a struct local at a breakpoint
+    const int NARM = 3;
+    const struct { Board b; const char *elf, *line, *chip, *title, *local, *shot; } arm[NARM] = {
+        {BOARD_ZERO, "examples/zero/zero.elf", "zero.ino:48", "ATSAMD21G18A", "ARDUINO ZERO", "a0 = {raw=512, volts=1.65161, high=true}", "zero"},
+        // (gcc keeps `high` on the Zero at this line and drops it on the Due: shown as such, never as a guess)
+        {BOARD_DUE, "examples/due/due.elf", "due.ino:48", "ATSAM3X8E", "ARDUINO DUE", "a0 = {raw=512, volts=1.65161, high=<optimized out>}", "due"},
+        {BOARD_BLUEPILL, "examples/bluepill/bluepill.elf", "bluepill.ino:49", "STM32F103C8", "BLUE PILL", "raw=511", "bluepill"}};
+    for (int k = 0; k < NARM; k++) {
         const char *nm = BOARDS[arm[k].b].board_name;
         d.switch_board(arm[k].b);
         check(d.load(arm[k].elf), strf("%s: load in the debugger", nm), d.msg);
@@ -530,20 +630,18 @@ static void test_ui() {
         d.m->paused = false;
         d.m->run_until(d.m->cycles + (uint64_t)(0.5 * d.m->f_cpu));
         frame(d, screen);
-        // (gcc keeps `high` on the Zero at this line and drops it on the Due: shown as such, never as a guess)
-        check(d.m->paused && tree_has(d.localsT.root, k ? "a0 = {raw=512, volts=1.65161, high=<optimized out>}" : "a0 = {raw=512, volts=1.65161, high=true}")
-                  && tree_has(d.localsT.root, "Sample"),
+        check(d.m->paused && tree_has(d.localsT.root, arm[k].local) && tree_has(d.localsT.root, "Sample"),
               strf("%s: a struct local at a breakpoint (typed DWARF: volts computed in float)", nm), tree_text(d.localsT.root));
         check(tree_has(d.localsT.root, "presses = 0"), strf("%s: a global in SRAM", nm), tree_text(d.localsT.root));
         d.toggle_breakpoint(arm[k].line);
-        shot(d.app, k ? "due" : "zero");
+        shot(d.app, arm[k].shot);
         if (k == 0) {
             // the Board menu: every board, the one in use with a check, opened on it (B7)
             d.menu.activate(3);   // File, Run, View, Board
             frame(d, screen);
             bool all = true;
             for (const BoardMenuRow &r : BOARD_MENU) all = all && screen.contains(r.label);
-            check(all, "board menu: lists the Nano, Mega, ATtiny2313, Zero and Due", screen.text().substr(0, 3000));
+            check(all, "board menu: lists the Nano, Mega, ATtiny2313, Zero, Due and Blue Pill", screen.text().substr(0, 3000));
             check(screen.contains("\u2713 Arduino Zero") && !screen.contains("\u2713 Arduino Nano"),
                   "board menu: the board in use (the Zero) has the check", screen.text().substr(0, 3000));
             // the highlighted row has its own background: on the Zero's row, not on the Nano's (the first)

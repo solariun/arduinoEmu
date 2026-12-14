@@ -110,7 +110,8 @@ static const BoardMenuRow BOARD_MENU[] = {
     {BOARD_MEGA, "board_mega", "Arduino Mega 2560 (ATmega2560)"},
     {BOARD_TINY2313, "board_tiny", "ATtiny2313 / 2313A"},
     {BOARD_ZERO, "board_zero", "Arduino Zero (ATSAMD21G18A)"},
-    {BOARD_DUE, "board_due", "Arduino Due (ATSAM3X8E)"}};
+    {BOARD_DUE, "board_due", "Arduino Due (ATSAM3X8E)"},
+    {BOARD_BLUEPILL, "board_bluepill", "Blue Pill (STM32F103C8)"}};
 static_assert(sizeof(BOARD_MENU) / sizeof(BOARD_MENU[0]) == NUM_BOARDS, "every board needs a Board menu row");
 
 class Debugger {
@@ -795,6 +796,7 @@ public:
         case BOARD_MEGA: return strf("ARDUINO MEGA 2560  ATmega2560 @ %g MHz", m->f_cpu / 1e6);
         case BOARD_ZERO: return strf("ARDUINO ZERO  ATSAMD21G18A Cortex-M0+ @ %g MHz  3.3 V", m->f_cpu / 1e6);
         case BOARD_DUE: return strf("ARDUINO DUE  ATSAM3X8E Cortex-M3 @ %g MHz  3.3 V", m->f_cpu / 1e6);
+        case BOARD_BLUEPILL: return strf("BLUE PILL  STM32F103C8 Cortex-M3 @ %g MHz  3.3 V", m->f_cpu / 1e6);
         default: return strf("%s  20-DIP @ %g MHz", m->board.chip_name, m->f_cpu / 1e6);
         }
     }
@@ -804,6 +806,7 @@ public:
         if (m->board.id == BOARD_TINY2313) return dip_markup(W);
         if (m->board.id == BOARD_MEGA || m->board.id == BOARD_DUE) return mega_markup(W);
         if (m->board.id == BOARD_ZERO) return zero_markup(W);
+        if (m->board.id == BOARD_BLUEPILL) return bluepill_markup(W);
         CellGrid g(W, 12);
         if (W < 30) return "";
         int sp = std::max(3, std::min(5, (W + 2 - 14) / 15));
@@ -961,6 +964,40 @@ public:
         legend(g);
         return g.markup();
     }
+    // Blue Pill (S5): USB on the left, the two 20-pin rows as printed on the board; the LED on PC13 lights when low
+    std::string bluepill_markup(int W) const {
+        CellGrid g(W, 12);
+        if (W < 44) return "";
+        static const HPin TOP[20] = {{"B12", 16}, {"B13", 15}, {"B14", 14}, {"B15", 13}, {"A8", 12}, {"A9", 11}, {"A10", 10},
+                                     {"A11", 9}, {"A12", 8}, {"A15", 7}, {"B3", 6}, {"B4", 5}, {"B5", 4}, {"B6", 3}, {"B7", 2},
+                                     {"B8", 1}, {"B9", 0}, {"5V", -5}, {"G", -1}, {"3V3", -3}};
+        static const HPin BOT[20] = {{"G", -1}, {"G", -1}, {"3V3", -3}, {"R", -2}, {"B11", 31}, {"B10", 30}, {"B1", 29},
+                                     {"B0", 28}, {"A7", 27}, {"A6", 26}, {"A5", 25}, {"A4", 24}, {"A3", 23}, {"A2", 22},
+                                     {"A1", 21}, {"A0", 20}, {"C15", 19}, {"C14", 18}, {"C13", 17}, {"VB", -6}};
+        int sp = std::max(2, std::min(5, (W - 6) / 20));
+        int bw = 20 * sp + 2;
+        int bx = std::max(0, (W - bw) / 2), px0 = bx + 1 + sp / 2;
+        for (int r = 2; r <= 8; r++) g.fill(bx, r, bw, C_PCB);
+        g.put(std::max(0, bx - 4), 5, " USB  ", C_BLACK, C_USB);
+        int cx = bx + bw / 2 - 7;
+        g.put(cx, 4, "              ", C_PCBTXT, C_CHIP);
+        g.put(cx, 5, " STM32F103C8  ", C_PCBTXT, C_CHIP, true);
+        std::string mhz = strf(" o  [%gMHz]", m->f_cpu / 1e6);
+        g.put(cx, 6, mhz + std::string(std::max(0, 14 - (int)mhz.size()), ' '), C_PCBTXT, C_CHIP);
+        bool led = !m->level(BLUEPILL_LED);
+        int lx = bx + bw - 12;
+        g.put(lx, 4, "  ", NOCOL, led ? C_LEDON : C_LEDOFF);
+        g.put(lx + 3, 4, "PC13", C_PCBTXT, C_PCB);
+        g.put(lx, 6, "  ", NOCOL, m->paused ? C_LEDOFF : C_LEDON);
+        g.put(lx + 3, 6, "PWR", C_PCBTXT, C_PCB);
+        g.put(bx + 3, 4, "BOOT", C_PCBTXT, C_PCB);
+        g.put(bx + 3, 6, "RESET", C_PCBTXT, C_PCB);
+        header(g, px0, sp, TOP, 20, 1, 2, 0, true);
+        header(g, px0, sp, BOT, 20, 9, 8, 10, false);
+        legend(g);
+        return g.markup();
+    }
+    static const int BLUEPILL_LED = 17;   // PC13 in the variant's pin order
     void header(CellGrid &g, int x0, int sp, const HPin *h, int n, int lblrow, int pinrow, int valrow, bool top) const {
         for (int i = 0; i < n; i++) {
             int px = x0 + i * sp, pin = h[i].pin, k = pin_kind(pin);
@@ -975,7 +1012,7 @@ public:
                 int ch = pin >= 0 ? adc_of_row(pin) : (pin == -10 ? 6 : 7);
                 double volts = m->adc_volts(ch);
                 v = sp >= 5 ? strf("%.1fV", volts) : sp >= 4 ? strf("%.1f", volts) : "";
-            } else if (pin == 0 || pin == 1) v = pin ? "TX" : "RX";
+            } else if (pin >= 0 && is_uart_pin(pin)) v = m->pin_mode(pin);
             else if (pin >= 0) { // duty over the last 100 ms, on a PWM pin or any pin that toggled in that time
                 uint64_t win = (uint64_t)(m->f_cpu / 10), t0 = m->cycles > win ? m->cycles - win : 0;
                 if (m->pwm_active(pin) || m->log_idx(pin, t0) != m->log_idx(pin, m->cycles)) {

@@ -6,8 +6,8 @@
 </p>
 
 A **microcontroller emulator and debugger for the terminal**: Arduino Nano (ATmega328P), Arduino Mega 2560
-(ATmega2560), ATtiny2313 / 2313A, **Arduino Zero (ATSAMD21G18A, ARM Cortex-M0+)** and **Arduino Due
-(ATSAM3X8E, ARM Cortex-M3)**. It runs the firmware you build with the Arduino tools (`.hex`, `.elf` or `.bin`) and shows the
+(ATmega2560), ATtiny2313 / 2313A, **Arduino Zero (ATSAMD21G18A, ARM Cortex-M0+)**, **Arduino Due
+(ATSAM3X8E, ARM Cortex-M3)** and the **Blue Pill (STM32F103C8, ARM Cortex-M3)**. It runs the firmware you build with the Arduino tools (`.hex`, `.elf` or `.bin`) and shows the
 board, the source line being executed, the **variables in scope** (locals, arguments, statics, globals), the
 registers, memory, peripherals and a serial console. At the bottom is an **oscilloscope / logic analyzer** with
 triggers, cursors, measurements, and an FFT and waterfall of any channel, digital pins included.
@@ -49,6 +49,7 @@ macOS and Linux. Use a terminal of at least 110×34; 180×50 or larger looks bes
 ./arduinoemu examples/attiny2313/tiny.elf        # ATtiny2313: also picked from the .elf
 ./arduinoemu examples/zero/zero.elf              # Arduino Zero (ARM): picked from the .elf
 ./arduinoemu examples/due/due.bin                # Arduino Due: a .bin takes its board from due.elf beside it
+./arduinoemu examples/bluepill/bluepill.elf      # Blue Pill (STM32F103C8): picked from the .elf (load at 0x08000000)
 ./arduinoemu --mcu mega firmware.hex             # a .hex with no .elf beside it: say which board
 ./arduinoemu --freq 20M firm.elf                 # a clock other than 16 MHz (the firmware's F_CPU)
 ./arduinoemu -b loop sketch.ino.elf              # stop when loop() is reached
@@ -70,6 +71,7 @@ macOS and Linux. Use a terminal of at least 110×34; 180×50 or larger looks bes
 | ATtiny2313 / 2313A | ATtiny2313 | `--mcu attiny2313`, an avr25 `.elf` | 2 KB flash, 128 B SRAM, 128 B EEPROM; ports A B D; Timer0/1; USART; INT0/1, PCINT (port B); watchdog |
 | Arduino Zero | ATSAMD21G18A, Cortex-M0+, 48 MHz | `--mcu zero` (`samd21`), an ARM `.elf` | 256 KB flash (sketch after the 8 KB bootloader), 32 KB SRAM; every ARMv6-M instruction; NVIC, SysTick; PORT A/B; `Serial` = SERCOM5, `Serial1` = SERCOM0 on D0/D1; TCC0..2 and TC3..5 PWM (732 Hz); 12-bit ADC read as 10-bit, 0..3.3 V; DAC; EIC interrupts |
 | Arduino Due | ATSAM3X8E, Cortex-M3, 84 MHz | `--mcu due` (`sam3x8e`), an ARM `.elf` loaded at 0x80000 | 512 KB flash, 96 KB SRAM; ARMv7-M Thumb-2 (divide, bitfields, IT, LDREX/STREX); NVIC with BASEPRI/FAULTMASK, SysTick; PIO A..D; `Serial` = UART on D0/D1, `Serial1..3` = USART0/1/3; PWM controller (1 kHz) and TC PWM; 12-bit ADC, 0..3.3 V; DACC; PIO interrupts |
+| Blue Pill | STM32F103C8, Cortex-M3, 72 MHz | `--mcu bluepill` (`stm32f103c8`), an ARM `.elf` loaded at 0x08000000 | 64 KB flash, 20 KB SRAM; the Due's ARMv7-M core plus bit-band and the DWT cycle counter; RCC (bus clocks from its prescalers), GPIO A..C (`CRL`/`CRH` modes), AFIO remaps, EXTI; `Serial` = USART1 on PA9/PA10, USART2/3; TIM1..4 PWM (1 kHz from the core) and interrupts; ADC1/2, 12-bit, 0..3.3 V; firmware from the official STM32duino core |
 
 The **Board** menu switches the board while the program runs. It builds a new machine and reloads the firmware on it.
 When the firmware was built for another board, a notice says which one.
@@ -79,11 +81,13 @@ When the firmware was built for another board, a notice says which one.
 Not emulated on the Mega: USART1..3, the C channels of Timers 1, 3, 4 and 5 (D44 does not show PWM), and real SPI/TWI
 devices. The ATtiny2313A runs on the ATtiny2313 model; its extra pin-change vectors (ports A and D) are not emulated.
 
-### Arduino Zero and Arduino Due
+### Arduino Zero, Arduino Due and Blue Pill
 
 ![Arduino Zero stopped at a breakpoint](docs/img/zero.png)
 
 ![Arduino Due stopped at the same line](docs/img/due.png)
+
+![Blue Pill stopped at the same line: the two 20-pin rows as printed on the board, PA8 PWM, the PC13 LED](docs/img/bluepill.png)
 
 The same debugger as on the AVR boards: board picture, source line, breakpoints, Locals / Watches / Globals, memory
 map, scope with FFT, disassembly (Thumb / Thumb-2) and the Cortex-M registers (r0..r15, xPSR, the active stack,
@@ -93,8 +97,15 @@ Not emulated on the ARM boards: `SerialUSB` (the native USB port; use `Serial`),
 take traffic, reads give 0xFF), DMA, RTC / RTT alarms, CAN, flash writes from the firmware, and cycle-exact timing
 (each instruction costs its documented base cycles, with no flash wait states; millis, PWM and baud rates come from
 the peripheral counters, so they are exact for the simulated clock). An instruction the core does not have stops the
-run with `HardFault: undefined instruction at 0x…` instead of entering the firmware's HardFault loop. On the Due, a
-pin that nothing drives keeps its last level, as a real floating pin does for a while.
+run with `HardFault: undefined instruction at 0x…` instead of entering the firmware's HardFault loop. On the Due and
+the Blue Pill, a pin that nothing drives keeps its last level, as a real floating pin does for a while.
+
+**Blue Pill notes.** Pins are shown by their port names (PA0..PA15, PB0..PB15, PC13..PC15); the Arduino pin numbers
+are the STM32duino variant's (`PA8` is 12, `PC13` is 17, `A0` = PA0 is 20; spec §11.1). Build with the core's debug
+symbols menu, `--fqbn STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8,dbg=enable_sym`: STM32duino adds `-g` only
+from it, and without it there are no source lines or variables. STM32duino's `analogRead` reads 511 at half scale
+(the Arduino cores read 512): that is the core's 12-to-10-bit mapping, not the emulator. Not emulated beyond the list
+above: USB (no `SerialUSB`), the backup domain beyond keeping writes, IWDG / WWDG resets.
 
 ### ATtiny2313 pinout
 
@@ -234,9 +245,12 @@ arduinoEmu does not need a compiler: build with the Arduino tools.
 
 - **Arduino IDE:** choose the board, then *Sketch → Export Compiled Binary*; load the `.elf` or `.hex` from `build/`.
 - **arduino-cli:** `arduino-cli compile --fqbn arduino:avr:nano --output-dir out sketch/` (or
-  `arduino:avr:mega:cpu=atmega2560`, `arduino:samd:arduino_zero_native`, `arduino:sam:arduino_due_x`), then
-  `./arduinoemu out/sketch.ino.elf`. The Zero and Due cores are `arduino-cli core install arduino:samd arduino:sam`
-  (about 215 MB with their ARM compiler).
+  `arduino:avr:mega:cpu=atmega2560`, `arduino:samd:arduino_zero_native`, `arduino:sam:arduino_due_x`,
+  `STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8,dbg=enable_sym`), then `./arduinoemu out/sketch.ino.elf`.
+  The Zero and Due cores are `arduino-cli core install arduino:samd arduino:sam` (about 215 MB with their ARM
+  compiler); the Blue Pill's is STM32duino, `STMicroelectronics:stm32` from
+  `https://github.com/stm32duino/BoardManagerFiles/raw/main/package_stmicroelectronics_index.json` (about 363 MB
+  to download with its compiler; atomicx2's `config.sh` installs all of them).
 
 Load the `.elf` when you can: it gives the source view, the Locals, the memory map and the variable names. A `.hex`
 with its `.elf` beside it works too.
@@ -247,7 +261,7 @@ with its `.elf` beside it works too.
 | `examples/mega` | Mega sketch: Timer3..5 PWM, ADC8+, INT4 on D2 and INT0 on D21, a running light on port A, tables past 64 KB read with `ELPM`, struct locals |
 | `examples/attiny2313` | ATtiny2313 program in C: UART greeting and ticks, port patterns |
 | `examples/blink` | blink plus serial output |
-| `examples/zero`, `examples/due` | the same sketch for the Zero and the Due: serial println and echo, millis, analogRead, PWM on D9, blink, a D2 interrupt counter, a struct local |
+| `examples/zero`, `examples/due`, `examples/bluepill` | the same sketch for the Zero, the Due and the Blue Pill: serial println and echo, millis, analogRead, PWM on D9 (Blue Pill PA8), blink, a D2 (PB12) interrupt counter, a struct local |
 | `examples/api` | a C++ program that runs several boards with the library (below) |
 | `examples/asmtest` | a self-test in AVR assembly (prebuilt `.hex`) |
 
@@ -315,7 +329,7 @@ flowchart LR
 | connect gdb or an IDE that speaks gdb | `./edb --gdb 3333 fw.elf` or the TUI's `G` | [2. The GDB server](#2-the-gdb-server) |
 | debug in VS Code, any board, no gdb installed | the `edb` extension | [3a. VS Code with edb](#3a-vs-code-with-the-edb-extension-recommended) |
 | debug in VS Code with my own gdb | C/C++ extension + `edb --gdb` | [3b. VS Code with gdb](#3b-vs-code-with-gdb-cppdbg) |
-| debug with lldb (Zero, Due) | `lldb` + `edb --gdb`, or CodeLLDB in VS Code | [2. The GDB server](#2-the-gdb-server), [3c. VS Code with lldb](#3c-vs-code-with-lldb-codelldb) |
+| debug with lldb (Zero, Due, Blue Pill) | `lldb` + `edb --gdb`, or CodeLLDB in VS Code | [2. The GDB server](#2-the-gdb-server), [3c. VS Code with lldb](#3c-vs-code-with-lldb-codelldb) |
 
 ### 0. Quick start
 
@@ -335,6 +349,7 @@ arduino-cli compile --fqbn arduino:avr:nano                 --optimize-for-debug
 arduino-cli compile --fqbn arduino:avr:mega                 --optimize-for-debug --output-dir build my_sketch
 arduino-cli compile --fqbn arduino:samd:arduino_zero_native --optimize-for-debug --output-dir build my_sketch
 arduino-cli compile --fqbn arduino:sam:arduino_due_x        --optimize-for-debug --output-dir build my_sketch
+arduino-cli compile --fqbn STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8,dbg=enable_sym --optimize-for-debug --output-dir build my_sketch
 avr-gcc -mmcu=attiny2313 -g -Og -o build/main.elf main.c    # ATtiny2313: plain avr-gcc (Arduino's is fine)
 # → build/my_sketch.ino.elf
 ```
@@ -346,6 +361,7 @@ avr-gcc -mmcu=attiny2313 -g -Og -o build/main.elf main.c    # ATtiny2313: plain 
 | ATtiny2313 / 2313A | `attiny2313` | yes |
 | Arduino Zero (SAMD21, Cortex-M0+) | `zero` | yes |
 | Arduino Due (SAM3X8E, Cortex-M3) | `due` | yes |
+| Blue Pill (STM32F103C8, Cortex-M3) | `bluepill` | yes (`dbg=enable_sym` in the FQBN, or STM32duino leaves out `-g`) |
 
 ### 1. The command line
 
@@ -441,13 +457,13 @@ the board.
 **Connect gdb** (same machine):
 
 ```bash
-arm-none-eabi-gdb examples/zero/zero.elf -ex "target remote :3333"     # Zero, Due
+arm-none-eabi-gdb examples/zero/zero.elf -ex "target remote :3333"     # Zero, Due, Blue Pill
 avr-gdb           examples/demo/demo.elf -ex "target remote :3333"     # Nano, Mega, ATtiny2313
 ```
 
 | gdb | Where to get it |
 |---|---|
-| `arm-none-eabi-gdb` | comes with the Arduino SAMD / SAM cores: `~/Library/Arduino15/packages/arduino/tools/arm-none-eabi-gcc/*/bin/` (Linux: `~/.arduino15/...`) |
+| `arm-none-eabi-gdb` | comes with the Arduino SAMD / SAM cores: `~/Library/Arduino15/packages/arduino/tools/arm-none-eabi-gcc/*/bin/` (Linux: `~/.arduino15/...`), and with STM32duino: `.../packages/STMicroelectronics/tools/xpack-arm-none-eabi-gcc/*/bin/` (gdb 15); either works for every ARM board |
 | `avr-gdb` | not part of Arduino: Homebrew `brew tap osx-cross/avr && brew install avr-gdb`, Debian/Ubuntu `apt install gdb-avr` |
 
 Then use gdb's own commands: `break`, `continue`, `next`, `step`, `finish`, `bt`, `print`, `watch`,
@@ -455,7 +471,7 @@ Then use gdb's own commands: `break`, `continue`, `next`, `step`, `finish`, `bt`
 runs any edb command on the board: `monitor pin D2 0`, `monitor adc 0 900`, `monitor info memory`,
 `monitor info pins`.
 
-**Or connect lldb** (Zero and Due; lldb has no AVR support). It speaks the same protocol through `gdb-remote`:
+**Or connect lldb** (Zero, Due and Blue Pill; lldb has no AVR support). It speaks the same protocol through `gdb-remote`:
 
 ```bash
 lldb examples/zero/zero.elf -o "gdb-remote 3333"
@@ -532,6 +548,7 @@ make vscode          # writes ~/.vscode/extensions/arduinoemu.edb-1.0.0 with the
 | edb: ATtiny2313 (attiny2313) | attiny2313 | `attiny2313/tiny.elf` | `main` |
 | edb: Zero (zero) | zero | `zero/zero.elf` | `setup` |
 | edb: Due (due) | due | `due/due.elf` | `setup` |
+| edb: Blue Pill (bluepill) | bluepill | `bluepill/bluepill.elf` | `setup` |
 | edb: Blink, stop at reset, 1/10 speed | from the .elf | `blink/blink.elf` | the reset vector |
 
 **Your own sketch:** in your sketch folder, create `.vscode/launch.json` (Run and Debug > "create a launch.json
@@ -593,7 +610,7 @@ flowchart LR
   X["Stop"] -->|"cppdbg ends edb"| C
 ```
 
-`examples/.vscode/` has these ready for every board: "gdb: Zero", "gdb: Due" (arm-none-eabi-gdb) and
+`examples/.vscode/` has these ready for every board: "gdb: Zero", "gdb: Due", "gdb: Blue Pill" (arm-none-eabi-gdb) and
 "gdb: Nano", "gdb: Mega 2560", "gdb: ATtiny2313" (avr-gdb). For your own sketch, `.vscode/launch.json` (change
 `--board` and the file per board):
 
@@ -628,6 +645,7 @@ flowchart LR
 | ATtiny2313 | `attiny2313` | `avr-gdb` |
 | Zero | `zero` | `arm-none-eabi-gdb` (a full path if it is not in `PATH`) |
 | Due | `due` | `arm-none-eabi-gdb` |
+| Blue Pill | `bluepill` | `arm-none-eabi-gdb` |
 
 gdb looks for sources at the path stored in the `.elf` when it was built. `directory` adds the folder to search
 when the sketch has moved since; edb's own adapter (3a) matches by file name and needs none of this.
@@ -643,9 +661,9 @@ machine: the same, with `miDebuggerServerAddress` set to `host:3333` (see [From 
 
 ### 3c. VS Code with lldb (CodeLLDB)
 
-This is for lldb users, on the **Zero and Due** only (lldb has no AVR support). It needs the CodeLLDB extension
+This is for lldb users, on the **Zero, Due and Blue Pill** only (lldb has no AVR support). It needs the CodeLLDB extension
 (`vadimcn.vscode-lldb`), which ships its own lldb. CodeLLDB cannot start a server, so a task starts `edb --gdb`
-first; then lldb connects with `gdb-remote`. `examples/.vscode/` has "lldb: Zero" and "lldb: Due". For your own
+first; then lldb connects with `gdb-remote`. `examples/.vscode/` has "lldb: Zero", "lldb: Due" and "lldb: Blue Pill". For your own
 sketch, `.vscode/tasks.json`:
 
 ```jsonc
@@ -687,11 +705,11 @@ Because the server comes from a background task, VS Code shows "Errors exist aft
 any file in the workspace has an error marker; "Debug Anyway" carries on. The server keeps running between debug
 sessions (lldb can connect again); Terminal > Terminate Task stops it.
 
-| Debugger in VS Code | Extension | Nano | Mega | ATtiny2313 | Zero | Due |
-|---|---|---|---|---|---|---|
-| edb (3a) | this repository's `edb` (`make vscode`) | ✓ | ✓ | ✓ | ✓ | ✓ |
-| gdb (3b) | Microsoft C/C++ (`ms-vscode.cpptools`) | avr-gdb | avr-gdb | avr-gdb | arm-none-eabi-gdb | arm-none-eabi-gdb |
-| lldb (3c) | CodeLLDB (`vadimcn.vscode-lldb`) | – | – | – | ✓ | ✓ |
+| Debugger in VS Code | Extension | Nano | Mega | ATtiny2313 | Zero | Due | Blue Pill |
+|---|---|---|---|---|---|---|---|
+| edb (3a) | this repository's `edb` (`make vscode`) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| gdb (3b) | Microsoft C/C++ (`ms-vscode.cpptools`) | avr-gdb | avr-gdb | avr-gdb | arm-none-eabi-gdb | arm-none-eabi-gdb | arm-none-eabi-gdb |
+| lldb (3c) | CodeLLDB (`vadimcn.vscode-lldb`) | – | – | – | ✓ | ✓ | ✓ |
 
 Other editors with a DAP client (Neovim's nvim-dap, Emacs dap-mode, ...) can start `edb --dap` the way VS Code
 does, with the same launch settings (not tested yet).
@@ -704,6 +722,7 @@ does, with the same launch settings (not tested yet).
 | VS Code: the debug session ends at once | the path of `edb` in the extension is stale (the repository moved): `make vscode` again |
 | a breakpoint stays grey (unverified) | the `.elf` has no line for it: build with debug info (`.elf`, `--optimize-for-debug`) or set it on another line |
 | variables show `<optimized out>` | build with `--optimize-for-debug` |
+| Blue Pill: "0 lines", no variables | STM32duino adds `-g` only from its menu: add `,dbg=enable_sym` to the FQBN |
 | gdb: `Connection refused` | no server on that port: start `edb --gdb 3333 ...`, or press `G` in the TUI |
 | gdb from another machine can't connect | the server is on 127.0.0.1: use `--gdb 0.0.0.0:3333` or an SSH tunnel; check the firewall |
 | gdb connects, then the connection closes | another gdb is already connected (one at a time) |
@@ -719,7 +738,7 @@ does, with the same launch settings (not tested yet).
 |---|---|
 | `arduinoemu.cpp` | `main`: options, picking the board, the run modes |
 | `edb.cpp` | `main` of edb: the command line, `--dap`, `--gdb` |
-| `include/arduinoemu/`, `src/lib/` | **the library**: `machine.h` (the API), `avr.h` (Nano, Mega, ATtiny2313), `arm_cpu.h` (Cortex-M0+/M3), `arm_machine.h`, `samd21.cpp` (Zero), `sam3x.cpp` (Due), `debug_info.h` (ELF symbols, lines), `dwarf.h` (variables, call frames), `session.h` (the debugger core), `commands.h` (gdb's commands), `dap_server.h` (VS Code), `gdb_server.h` (gdb remote), `json.h` |
+| `include/arduinoemu/`, `src/lib/` | **the library**: `machine.h` (the API), `avr.h` (Nano, Mega, ATtiny2313), `arm_cpu.h` (Cortex-M0+/M3), `arm_machine.h`, `samd21.cpp` (Zero), `sam3x.cpp` (Due), `stm32f1.cpp` (Blue Pill), `debug_info.h` (ELF symbols, lines), `dwarf.h` (variables, call frames), `session.h` (the debugger core), `commands.h` (gdb's commands), `dap_server.h` (VS Code), `gdb_server.h` (gdb remote), `json.h` |
 | `vscode/edb/`, `examples/.vscode/` | the VS Code extension (`make vscode`) and launch / task examples for every board |
 | `src/scope.h` | sampling, FFT, triggers, measurements |
 | `src/watch.h` | watched variables |

@@ -84,6 +84,28 @@ static void session_due() {
     check(S.add_watchpoint("1 + 2", 0, err) < 0, "Due: a value not in memory cannot be watched", err);
 }
 
+// The Blue Pill (spec §11): STM32duino's analogRead is a C function in the core; the same session as the Due's
+static void session_bluepill() {
+    Session S(BOARD_BLUEPILL);
+    std::string err;
+    check(S.load("examples/bluepill/bluepill.elf", err), "Blue Pill: load the .elf", err);
+    S.add_breakpoint("analogRead", err);
+    StopInfo st;
+    check(run_to_stop(S, Session::RUN_CONTINUE, st) && st.reason == StopReason::Breakpoint, "Blue Pill: breakpoint on analogRead", st.text);
+    std::vector<StackFrame> bt = S.backtrace();
+    check(bt.size() >= 3 && bt[1].function == "loop" && bt[bt.size() - 1].function == "main", "Blue Pill: analogRead <- loop <- main",
+          bt.size() > 1 ? bt[1].function + " / " + bt[bt.size() - 1].function : "");
+    S.clear_breakpoints();
+    S.add_breakpoint("bluepill.ino:41", err);
+    run_to_stop(S, Session::RUN_CONTINUE, st);
+    S.clear_breakpoints();
+    int w = S.add_watchpoint("last", 0, err);
+    check(w > 0, "Blue Pill: watchpoint on a global", err);
+    std::string before = var(S, "last");
+    check(run_to_stop(S, Session::RUN_CONTINUE, st) && st.reason == StopReason::Watchpoint && st.id == w, "Blue Pill: it stops on the write", st.text);
+    check(var(S, "last") != before && atoi(var(S, "last").c_str()) % 100 == 0, "Blue Pill: the new value (a multiple of 100 ms)", before + " -> " + var(S, "last"));
+}
+
 static void session_nano() {
     Session S(BOARD_NANO);
     std::string err;
@@ -592,6 +614,7 @@ static void rsp() {
 int main() {
     session_zero();
     session_due();
+    session_bluepill();
     session_nano();
     session_inlined_function();
     session_member_lookup();

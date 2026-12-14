@@ -21,7 +21,7 @@ static const int MAX_PINS = 70;     // the Mega's and the Due's 70 pins
 static const int MAX_ADC = 16;
 static const int ADC_FULL = 1023;   // analog inputs are set as 0..ADC_FULL of the board's VDD (each chip scales to its ADC)
 
-enum Board { BOARD_NANO = 0, BOARD_TINY2313, BOARD_MEGA, BOARD_ZERO, BOARD_DUE, NUM_BOARDS };
+enum Board { BOARD_NANO = 0, BOARD_TINY2313, BOARD_MEGA, BOARD_ZERO, BOARD_DUE, BOARD_BLUEPILL, NUM_BOARDS };
 enum Arch { ARCH_AVR, ARCH_ARM };
 
 struct BoardInfo {
@@ -44,7 +44,7 @@ struct BoardInfo {
 };
 
 extern const BoardInfo BOARDS[NUM_BOARDS];
-int find_board(const std::string &name);    // "nano", "mega", "zero", "sam3x8e", ... -> Board, or -1
+int find_board(const std::string &name);    // "nano", "mega", "zero", "sam3x8e", "bluepill", ... -> Board, or -1
 int elf_board(const std::string &path);     // the board an .elf was built for, or -1
 
 struct Options {

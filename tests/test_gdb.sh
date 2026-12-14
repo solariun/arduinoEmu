@@ -1,5 +1,5 @@
 #!/bin/sh
-# arduinoEmu - a real gdb against "edb --gdb" (spec §10.9): arm-none-eabi-gdb drives the Zero and the Due through
+# arduinoEmu - a real gdb against "edb --gdb" (spec §10.9): arm-none-eabi-gdb drives the Zero, the Due and the Blue Pill through
 # the GDB remote protocol. Skipped (not failed) when no arm-none-eabi-gdb is found: on PATH, or the one arduino-cli
 # installs with the arduino:samd / arduino:sam cores.
 GDB=$(command -v arm-none-eabi-gdb 2>/dev/null)
@@ -27,5 +27,8 @@ run zero examples/zero/zero.elf "#1  0x00002f5a in main ()" -ex "break zero.ino:
 run zero examples/zero/zero.elf "New value = 200" -ex "break zero.ino:48" -ex continue -ex "watch last" -ex continue
 run due examples/due/due.elf "#1  0x000801dc in loop ()" -ex load -ex "break analogRead" -ex continue -ex bt
 run due examples/due/due.elf "Arduino Due (ATSAM3X8E)" -ex "monitor info board"
+run bluepill examples/bluepill/bluepill.elf "a0 = {raw = 511, volts = 1.64838707, high = false}" -ex "break bluepill.ino:49" -ex continue -ex "info locals"
+run bluepill examples/bluepill/bluepill.elf "in main ()" -ex "break bluepill.ino:49" -ex continue -ex bt
+run bluepill examples/bluepill/bluepill.elf "Blue Pill (STM32F103C8)" -ex "monitor info board"
 rm -f "$LOG" "$LOG.srv"
 exit $fail

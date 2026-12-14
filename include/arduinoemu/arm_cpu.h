@@ -23,6 +23,9 @@ public:
     virtual void service(uint64_t now) = 0;
     // a write to an SRAM byte marked in Cpu::wmark
     virtual void ram_watch(uint32_t addr) {}
+    // the core's cycle count, given right before each read, write and service: a peripheral started by the
+    // firmware in the middle of a run starts at that cycle (spec §11, S10)
+    virtual void sync(uint64_t now) {}
 };
 
 enum Profile { V6M, V7M };
@@ -33,6 +36,13 @@ enum { EXC_RESET = 1, EXC_NMI = 2, EXC_HARDFAULT = 3, EXC_MEMMANAGE = 4, EXC_BUS
 
 class Cpu {
 public:
+    static const uint32_t DEMCR = 0xE000EDFC, DEMCR_TRCENA = 1u << 24;
+    static const uint32_t DWT_BASE = 0xE0001000, DWT_END = 0xE0002000, DWT_CTRL = 0xE0001000, DWT_CYCCNT = 0xE0001004;
+    static const uint32_t DWT_CYCCNTENA = 1;
+    // ARMv7-M bit-band: each word of an alias region is one bit of its target region (S8)
+    static const uint32_t BB_SRAM = 0x22000000, BB_SRAM_TARGET = 0x20000000;
+    static const uint32_t BB_PERIPH = 0x42000000, BB_PERIPH_TARGET = 0x40000000;
+    static const uint32_t BB_ALIAS_SIZE = 0x02000000;
     Cpu(Bus &bus, Profile profile, int num_irqs, int prio_bits);
 
     // ---- architectural state
@@ -62,6 +72,9 @@ public:
     uint32_t aircr_prigroup = 0, scr = 0, ccr = 0x200, shcsr = 0, cfsr = 0, hfsr = 0;
     uint32_t st_csr = 0, st_rvr = 0;  // SysTick control and reload
     uint32_t st_calib = 0;
+    // ARMv7-M debug: DEMCR.TRCENA and the DWT cycle counter (STM32duino's delayMicroseconds() spins on it, S6)
+    uint32_t demcr = 0, dwt_ctrl = 0;
+    uint32_t dwt_cyccnt() const;
     std::vector<uint8_t> pend, act, en, line, prio; // per exception number
     std::vector<uint64_t> exc_count;
     int last_exc = 0;
@@ -95,6 +108,11 @@ private:
     uint32_t st_start = 0;
     uint64_t st_next = UINT64_MAX, bus_next = UINT64_MAX, next_event = UINT64_MAX;
     uint32_t excl_addr = 0xFFFFFFFF;// LDREX monitor
+    uint64_t dwt_base = 0;          // DWT: CYCCNT = cycles - dwt_base while it counts
+    uint32_t dwt_hold = 0;          // DWT: CYCCNT while it does not count
+    bool dwt_counting() const { return profile == V7M && (demcr & DEMCR_TRCENA) && (dwt_ctrl & DWT_CYCCNTENA); }
+    void dwt_write(uint32_t a, uint32_t v);
+    bool bitband(uint32_t a, uint32_t &word, int &bit) const;
     int extra = 0;                  // cycles added by the instruction being run
     bool itb = false;               // the instruction being run is inside an IT block
 

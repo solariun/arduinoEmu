@@ -29,6 +29,8 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | **§11 built: the Blue Pill (STM32F103C8)** (Gustavo: "Approve both"): `src/lib/stm32f1.cpp`, `BOARD_BLUEPILL`, TUI picture, edb/gdb/VS Code, `examples/bluepill/`, tests. Three shared ARM core fixes found on the way, for the Zero and Due too (§11.4): bit-band (S8), TBB/TBH with `Rn = PC` at 2 mod 4, the stale clock inside a run (S10). `-g` from STM32duino's menu (S9). |
+| 2026-12-14 | **§11 proposed: the Blue Pill (STM32F103C8)** (Gustavo: "add also compatibility to stm32", scope B, board "bluepill"): a sixth board on the shared Cortex-M3 core with a new STM32F1 chip model (RCC, GPIO, AFIO/EXTI, USART1..3, TIM1..4, ADC), DWT in the core, a TUI picture; decisions S1–S7. Not built: waits for Gustavo's approval of the design and of the STM32duino core download. |
 | 2026-12-12 | **VS Code gdb configurations: cppdbg starts and stops edb** (found by testing "gdb: Zero" in VS Code: a false "Errors exist after running preLaunchTask" dialog, and the server left running after Stop). Cause, read in VS Code's debug task runner: a background preLaunchTask ends with no exit code, so VS Code starts the session only if the workspace has no error marker at all; any IntelliSense error (`Arduino.h` not found) blocks it. `examples/.vscode` "gdb: ..." configurations now use `debugServerPath` = edb, `debugServerArgs` = `--gdb 3333 --board B file`, `serverStarted` = "waiting for gdb on" (stderr, `filterStderr`): no task, and edb ends with the session (E21). The "lldb: ..." configurations keep the server task (CodeLLDB has no server launcher); the tasks for Nano, Mega, ATtiny2313 (gdb only) are removed, and the background matcher key `activesBegins` is corrected to `activeBegins`. README 3b / 3c rewritten. |
 | 2026-12-12 | **CI fixed** (Ubuntu job red since `8437daf`): GCC's `-Werror=misleading-indentation` flagged `if (...) x; continue;` on one line in the CFA `expression` rule (`dwarf.h`); clang does not warn. Split to one statement per line, no behaviour change. CI run 48988442442: Ubuntu and macOS green. |
 | 2026-12-12 | **A pointer to a struct expands to its members** (found by Gustavo's test in VS Code's window, atomicx2 on the Zero: `this` showed `0x20007DE4` with nothing to open, where gdb front ends show the object). `Session::expandable` / `children` accept a non-null pointer or reference to a struct or union; its children are the members of the object it points to, read from memory, and can be changed (E20). Shared by the DAP adapter (VS Code's Variables pane, Watch) and the TUI's Locals. Test: `bin/test_edb` 134 (3 new; 2 fail before); through DAP on atomicx2's four builds, `this` → `_counter = 1000`. |
@@ -93,7 +95,7 @@ This file is normative: a change of behaviour, options, file layout or tests is 
 
 Each board is a `Machine` made by `create_machine(Board, Options)`; everything a board differs in is per instance.
 AVR chip differences are table driven (`McuConfig`): pins (`pin_map`, `pin_names`), ports, UART registers, ADC pins,
-timers, vector names and count, the PC width (`pc22`). The ARM chips are two bus models on one core (§8).
+timers, vector names and count, the PC width (`pc22`). The ARM chips are three bus models on one core (§8, §11).
 
 | Board | Chip | Flash | SRAM | EEPROM | Vectors | Pins |
 |---|---|---|---|---|---|---|
@@ -102,6 +104,7 @@ timers, vector names and count, the PC width (`pc22`). The ARM chips are two bus
 | ATtiny2313 | ATtiny2313 | 2 KB | 128 B | 128 B | 19 | 18 (D0..D17) |
 | Zero | ATSAMD21G18A | 256 KB (8 KB bootloader) | 32 KB | none | 16 + 28 | 27 (D0..D13, A0..A5, SDA, SCL, MISO, MOSI, SCK, LED_RX, LED_TX) |
 | Due | ATSAM3X8E | 512 KB at 0x80000 | 96 KB | none | 16 + 45 | 70 (D0..D53, A0..A11, DAC0, DAC1, CANRX, CANTX) |
+| Blue Pill | STM32F103C8 | 64 KB at 0x0800_0000 | 20 KB | none | 16 + 43 | 35 (PA0..PA15, PB0..PB15, PC13..PC15; Arduino numbers in §11.1) |
 
 The Board menu lists every board of the table above; the board in use has a ✓ and the menu opens with it highlighted.
 Picking one calls `switch_board()`: a new machine from `create_machine`, the logs reset, the firmware reloaded.
@@ -147,32 +150,36 @@ no Graphicx), `vscode` (the VS Code extension into `~/.vscode/extensions`, `VSCO
 `make test` builds and runs `bin/test_thumb`, `bin/test_hostile`, `bin/test_edb`, `tests/test_gdb.sh`,
 `bin/test_arduinoemu` and `bin/api_example`.
 
-`bin/test_edb` (134) and `tests/test_gdb.sh` (5): §10.10. `tests/member/` holds `member.cpp` and `member.elf` (the `this->` lookup). `tests/isr_frame/` holds `isr.c` and the two `.elf` files
+`bin/test_edb` (140) and `tests/test_gdb.sh` (8): §10.10, plus the Blue Pill (§11.5). `tests/member/` holds `member.cpp` and `member.elf` (the `this->` lookup). `tests/isr_frame/` holds `isr.c` and the two `.elf` files
 built from it (-Og, -O0) for the ISR-with-locals unwind.
 
-`bin/test_thumb` (33): the Cortex-M core with no chip around it. 25 programs (flags, shifts, loads/stores, push/pop,
+`bin/test_thumb` (35): the Cortex-M core with no chip around it. 27 programs (flags, shifts, loads/stores, push/pop,
 loops, BL/BX, CBZ, IT blocks, divide, bitfields, CLZ/RBIT/REV, long multiplies, SSAT/USAT, LDRD/STRD/LDM/STM, TBB,
+TBB and TBH at an address of 2 mod 4 (§11.4),
 LDREX/STREX, SVC entry and return, PRIMASK, a Thumb-2 instruction on the M0+, an exception return to a forged
 exception number) and 8 disassembly texts. The machine
 code is in `tests/thumb_cases.h`, made by `tools/gen_thumb_tests.py` with arm-none-eabi-as, so the test needs no
 assembler.
 
-`bin/test_arduinoemu` (143):
+`bin/test_arduinoemu` (167):
 
 - the CPU and peripherals on the AVR examples;
 - the scope maths (frequency, duty, FFT peak);
 - board detection;
 - ATtiny2313 output, baud rate and `--freq`;
 - on the Mega: far tables via ELPM, Timers 3–5 PWM, ADC8, INT0/INT4 and the running light;
-- **Zero and Due**, each on the same sketch (`examples/zero`, `examples/due`): the `.elf` names the board; `ready`
+- **Zero, Due and Blue Pill**, each on the same sketch (`examples/zero`, `examples/due`, `examples/bluepill`; the
+  Blue Pill's PWM, LED and button are PA8, PC13, PB12, and its half scale reads 511, §11.2): the `.elf` names the board; `ready`
   and the echo of two received bytes; millis() and analogRead(A0) at half scale (`t=100 a0=512 v=1.65`); Serial at
   115200 baud; `analogWrite(9, 64)` is PWM at 25 % (Zero 732.4 Hz, Due 1 kHz, within 1 %); D13 blinks; one press of
   D2 counted by the interrupt; A0 at full scale reads 1023 / 3.30 V; no fault; the `.bin` (and the Zero's `.hex`)
   print the same lines;
 - the UI offscreen: board pictures, the Globals and Locals tabs (struct expansion and statics after a board switch);
-  for the Zero and the Due: the board picture and Cortex-M registers, a breakpoint on `x.ino:48`, the struct local
+  for the Zero, the Due and the Blue Pill: the board picture and Cortex-M registers, a breakpoint on `x.ino:48` (`bluepill.ino:49`), the struct local
   `a0` (its `volts` computed by a typed DWARF expression; on the Due gcc dropped `high` at that PC, shown as
-  `<optimized out>`), a global in SRAM.
+  `<optimized out>`), a global in SRAM; the board menu lists all six boards;
+- the Blue Pill's chip and core pieces (§11.5): DWT, bit-band, RCC ready bits, TIM4 update timing, USART1 baud,
+  a byte started in the middle of a run (S10).
 
 `bin/test_hostile` (11): the malformed inputs of §8.6, each must end with a bounded result: six ELF files in
 `tests/hostile/` (written by `tools/gen_hostile.py`) and five DWARF units built in memory.
@@ -705,3 +712,122 @@ the CFI already has the number).
 - Inlined functions are not separate frames (gdb shows them as frames); `finish` does not print the return value;
   DAP `logMessage` (logpoints) is ignored; EEPROM is not readable through gdb or DAP (`info peripherals` shows it).
 
+
+## 11. Blue Pill (STM32F103C8) (asked by Gustavo 2026-12-14: "add also compatibility to stm32", option B "atomicx2 + arduinoEmu emulates it", board "bluepill"; design and download approved: "Approve both")
+
+**In plain words.** A sixth board: the "Blue Pill", a cheap board with an STM32F103C8, a Cortex-M3 like the Due's
+chip. The emulator's ARM core already ran every Cortex-M3 instruction, so the work was a new *chip model*: the
+STM32's own peripherals (clock control, GPIO, serial ports, timers, ADC, external interrupts) as the official
+STM32 Arduino core drives them, plus the board in the UI, edb and VS Code. Firmware is built with the official
+core, unmodified (D3). Bringing it up found three bugs in the shared ARM core, fixed for every ARM board (11.4).
+
+```mermaid
+flowchart TB
+  subgraph lib["libarduinoemu (shared)"]
+    CPU["arm::Cpu: ARMv7-M, NVIC, SysTick<br/>+ DWT cycle counter (S6), bit-band (S8),<br/>Bus::sync before each access (S10)"]
+    AM["ArmMachine: run loop, pins, store"]
+    SAMD["Samd21 (Zero)"]
+    SAM["Sam3x (Due)"]
+    STM["Stm32f1 (Blue Pill):<br/>RCC, FLASH, GPIOA..C, AFIO, EXTI,<br/>USART1..3, TIM1..4, ADC1/2"]
+  end
+  CPU --> AM
+  AM --> SAMD
+  AM --> SAM
+  AM --> STM
+  STM --> UI["TUI: Blue Pill picture (S5)"]
+  STM --> EDB["edb / DAP / gdb RSP: no change, the board is one more Machine"]
+```
+
+### 11.1 The board
+
+| Board | `--mcu` | Chip | Core | Clock | Flash | SRAM | Pins | Serial console |
+|---|---|---|---|---|---|---|---|---|
+| Blue Pill | `bluepill`, `stm32f103`, `stm32f103c8` | STM32F103C8 | Cortex-M3 (ARMv7-M), 43 IRQs, 16 levels | 72 MHz (8 MHz HSE × 9; APB1 /2, APB2 /1, ADC /6) | 64 KB at 0x0800_0000 | 20 KB at 0x2000_0000 | 35, below; LED on PC13, lit when low | `Serial` = USART1 on PA9 (TX) / PA10 (RX); USART2 (PA2/PA3), USART3 (PB10/PB11) |
+
+Arduino pin numbers, read from the core's variant (`variant_PILL_F103Cx.h`, STM32duino 3.1.0), not assumed:
+
+| Arduino pins | Port pins |
+|---|---|
+| 0..16 | PB9, PB8, PB7, PB6, PB5, PB4, PB3, PA15, PA12, PA11, PA10, PA9, PA8, PB15, PB14, PB13, PB12 |
+| 17..19 | PC13 (LED), PC14, PC15 |
+| 20..29 = A0..A9 | PA0..PA7, PB0, PB1 |
+| 30..34 | PB10, PB11, PB2, PA13, PA14 |
+
+Firmware: `arduino-cli compile --fqbn STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8,dbg=enable_sym` (S9). An
+ARM `.elf` with a load at 0x0800_0000 selects the Blue Pill (S4); a `.bin` needs `--mcu bluepill`.
+
+### 11.2 What is emulated (Reference: RM0008 rev 21, STM32F103x8 datasheet)
+
+| Block | Model |
+|---|---|
+| CPU, exceptions | the Due's: full ARMv7-M, NVIC (43 IRQs on this chip, 16 levels), SysTick, BASEPRI, MSP/PSP, WFI/WFE |
+| RCC | HSE/HSI/PLL/LSE/LSI "ready" bits follow their "on" bits at once; `CFGR.SWS` follows `SW`; `CSR` reset flags. PCLK1/PCLK2 and the ADC clock come from the `CFGR` prescalers applied to the emulated core clock (S3); timers run at ×2 when their APB is divided; peripheral enables kept |
+| FLASH | `ACR` (latency, prefetch) kept; no wait states modelled (as on the Due) |
+| GPIO A/B/C | `CRL`/`CRH` modes (input floating / pull-up / pull-down / analog, output push-pull / open-drain, alternate function), `IDR`, `ODR`, `BSRR`, `BRR`, `LCKR`; a floating input keeps its last level; pin view and pin log as the other boards |
+| AFIO, EXTI | `MAPR` remaps of USART1 and TIM1..4, `EXTICR` pin selection, rising/falling triggers, `PR`, `SWIER`; IRQs EXTI0..4, EXTI9_5, EXTI15_10 (`attachInterrupt`) |
+| USART1..3 | `SR`/`DR`/`BRR`/`CR1..3`: TXE/TC/RXNE/ORE flags and interrupts, bit-accurate TX waveform on the pin (TxShift), RX from the console; a bit lasts `BRR` cycles of the USART's own bus clock |
+| TIM1..4 | prescaler, auto-reload with preload (shadow `PSC`/`ARR`/`CCR`), up/down/centre-aligned counting, `UG`, `UDIS`/`URS`, one-pulse, update and capture/compare interrupts (TIM1's split), output-compare modes and PWM mode 1/2 on their pins (`analogWrite`), `CCxE`/`CCxP`, TIM1 `BDTR.MOE` and complementary outputs |
+| ADC1/2 | `SWSTART` or a second `ADON`, `CAL`/`RSTCAL` self-clearing, scan and continuous modes, sample times, 12-bit from the UI voltages, EOC flag and interrupt `ADC1_2`; channel 16 (temperature) and 17 (Vrefint) give fixed plausible values |
+| SysTick, DWT, bit-band | millis/micros/delay as the core uses them; `DWT.CYCCNT` counts core cycles once `DEMCR.TRCENA` and `DWT_CTRL.CYCCNTENA` are set (S6); SRAM and peripheral bit-band aliases (S8) |
+| Identity | `F_SIZE` = 64 KB, a fixed unique ID, `DBGMCU_IDCODE` 0x20036410 (F103 medium density, rev. X) |
+
+**Not emulated (stated in README "Boards"):** USB (no host: `SerialUSB`/USB CDC not carried, as B4), SPI/I2C
+devices (registers accept traffic, reads 0xFF), DMA, RTC alarms and backup domain beyond keeping writes, CAN, IWDG
+/WWDG resets, flash writes from firmware (so the core's flash-emulated `EEPROM` library does not persist),
+cycle-exact timing (as §8.2).
+
+STM32duino's `analogRead` maps 12 bits to 10 as `((v + 1) >> 2) - 1`, so half scale reads 511, not 512 as on the
+Arduino cores; the emulator gives the 12-bit value the hardware gives.
+
+### 11.3 Decisions
+
+| Decision | Why | Rejected |
+|---|---|---|
+| **S1** The official STM32duino core (`STMicroelectronics:stm32` 3.1.0, Board Manager) | maintained, HAL-based, what an Arduino user installs for an STM32 today; arduino-cli installs it like the other cores | Roger Clark's libmaple core (`Arduino_STM32`): not in the Board Manager, manual install, no longer the default |
+| **S2** Blue Pill (F103C8, Cortex-M3) | Gustavo's choice; reuses the ARMv7-M core as it is | Black Pill / Nucleo (Cortex-M4F): needs the FPU and DSP instructions the core does not have |
+| **S3** The emulated clock is the board's 72 MHz (or `--freq`); PCLK1/PCLK2 follow the firmware's `CFGR` prescalers | baud rates and timer rates depend on the bus clocks (USART1 is on APB2 at 72 MHz, USART2/3 on APB1 at 36 MHz, timers ×2 when APB1 is divided); the speed of the run stays a user setting | deriving the core clock from the PLL registers (a firmware that runs on HSI would silently change the simulated speed) |
+| **S4** A load at 0x0800_0000 is the Blue Pill | the STM32 flash alias is unique among the boards | needing `--mcu` |
+| **S5** A Blue Pill picture in the TUI: the board with its two 20-pin rows as printed, PC13 LED | the user sees the pins as printed on the board, as with the Zero | reusing another board's layout (the Due uses the Mega's; the Blue Pill's pin names match no Arduino board) |
+| **S6** `DWT.CYCCNT` in the shared core (also visible on the Due) | STM32duino calls `dwt_init()` at start and spins on `CYCCNT` in `delayMicroseconds`: required, not optional | modelling it in the STM32 chip only (the Due's core has the same register) |
+| **S7** Unknown STM32 registers keep what is written (`store`), as on the other ARM chips; a register the core polls is modelled explicitly | a polled bit that never becomes ready hangs the firmware where the debugger shows it, which is how missing models are found | answering every read with "ready" (hides missing models) |
+| **S8** Bit-band aliases (0x2200_0000 → SRAM, 0x4200_0000 → peripherals) in the shared ARMv7-M core: a read gives one bit of the target word, a write is a read-modify-write of it | the F1 HAL turns the PLL and HSI on through bit-band (`RCC_CR_PLLON_BB`); without it `SystemClock_Config` ends in `Error_Handler` | per-chip aliases (bit-band is a Cortex-M3 core feature, the Due has it too) |
+| **S9** Blue Pill firmware is built with `dbg=enable_sym` (the core's "Debug symbols" menu: `-g`) | the Arduino cores always pass `-g`; STM32duino only from this menu, and without it edb, gdb and the TUI have no source lines or variables ("0 lines") | `--optimize-for-debug` (changes the code as well, -Og); stripping nothing and asking the user to add the menu option |
+| **S10** The core gives the bus its cycle count right before each peripheral read, write and service (`arm::Bus::sync`); `ArmMachine` keeps `Machine::cycles` from it | inside `run_until` the machine's copy of the clock was the run's start: a byte, a timer or an ADC conversion the firmware started mid-run started in the past, so STM32duino (one byte per `HAL_UART_Transmit_IT`, then TC) sent 10× the line rate, and the Zero and Due did so in their first run | reading `cpu.cycles` in every chip model (three models, dozens of places, easy to miss one); short run slices (hides it, costs speed) |
+
+### 11.4 Bugs found in the shared ARM core (fixed for the Zero and the Due too)
+
+| Bug | Seen as | Fix | Test (fails before, passes after) |
+|---|---|---|---|
+| No bit-band | Blue Pill stuck in `SystemClock_Config` | S8 | `Blue Pill: PLLON through its bit-band alias`; `an SRAM bit-band alias` |
+| TBB/TBH with `Rn = PC` used a word-aligned base | HardFault at 0x0800_3AF2: a `switch` jump table whose `tbb` sits at an address of 2 mod 4 jumped to the wrong case | the base is the instruction + 4, not aligned (ARMv7-M ARM A7.7.185) | `test_thumb`: `tbb at 2 mod 4`, `tbh at 2 mod 4` |
+| Stale clock inside a run | serial output 10× the baud; TX pin at an impossible duty | S10 | `Blue Pill: a byte written in the middle of a run takes its whole frame` |
+
+### 11.5 Proof
+
+| What | Result |
+|---|---|
+| `examples/bluepill/` (built with the core, S9) | "ready", echo, `millis()`, `analogRead` (511 at half scale), PWM 1000 Hz at 25 % on PA8, PC13 blinks, `attachInterrupt` on PB12, `.bin` runs like the `.elf`; 2 s simulated in 0.5 s |
+| `tests/test_arduinoemu.cpp` | the shared ARM board test runs on the Blue Pill (pins from a table); DWT, bit-band, RCC, TIM4 update timing, USART1 baud from BRR, S10; board menu and picture; a struct local at a breakpoint |
+| `bin/test_edb` | breakpoint on `analogRead` (a C function in the core), backtrace to `main`, watchpoint on a global |
+| `tests/test_gdb.sh` | `info locals`, `bt`, `monitor info board` with arm-none-eabi-gdb (the Arduino 7-2017q4 gdb and STM32duino's 15.2 both work); lldb by hand: breakpoint, `frame variable`, backtrace to `Reset_Handler` |
+| atomicx2 | `make test_emu`: Nano, Mega, Zero, Due, Blue Pill PASS (6 threads each; the Blue Pill at the same line rate as the others) |
+| Sanitizers | the whole suite under `-fsanitize=address,undefined`: no report |
+
+### 11.6 Code review and security review (independent reviewer; the guest firmware is untrusted)
+
+How it was checked: a fuzzer under ASan/UBSan made 4000 random writes per seed (values biased to 0, 1, 0xFFFF,
+0xFFFFFFFF, 31, 32, 63; byte, halfword and word stores, some through bit-band) to every STM32 block, DWT and DEMCR,
+each followed by a run with a hang alarm; and a sweep of both bit-band alias ranges end to end.
+
+| Finding | Kind | Outcome |
+|---|---|---|
+| ADC channel 21..31 (SQx is 5 bits) shifted `SMPR1` by 33..63: undefined behaviour, reached by a hostile firmware | security, confirmed | **fixed**: channels above 17 have no sample-time field (0); test `ADC channel 31 converts to 0, no fault` (fails under UBSan before) |
+| A new APB prescaler in `RCC_CFGR` did not reach a running timer until its next update | correctness | **fixed**: the count is kept and the timer re-based on the new clock; test `a new APB1 prescaler slows a running TIM4 at once` (fails before) |
+| Centre-aligned timers load their shadows (ARR, CCR, PSC) at underflow only; RM0008 loads them at overflow too (RCR = 0) | correctness | **limit, kept**: a preloaded duty change takes effect up to half a period late; loading ARR mid-period needs the counter re-based at the top, a larger change than its effect; STM32duino does not use centre-aligned mode |
+| `ArmMachine::store` (unmodelled registers) grows by one entry per distinct address a firmware writes | robustness, not from this change (Zero and Due too) | **open**: follow-up, not done here |
+
+Checked with nothing found: `ARR = 0` (period 0 guarded, no event), `PSC = 0xFFFF` (divider at most 8 × 65536, never 0),
+`BRR` 0 or < 16 (no waveform, no division), every lookup indexed by a guest field (EXTICR, CNF, OC modes, AFIO remaps,
+PPRE/HPRE/ADCPRE) in bounds, every event strictly in the future (no `service()` loop), bit-band address math (no
+overflow, one level of recursion), the DWT range, the TBB/TBH base, and S10 on the Zero and Due (pin log times stay
+in order).

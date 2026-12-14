@@ -60,6 +60,14 @@ CASES = [
     ("tbb jumps through a byte table", "cortex-m3",
      "tbb [pc, r0]\n1: .byte (2f-1b)/2, (3f-1b)/2\n .align 1\n2: movs r1, #1\n b 4f\n3: movs r1, #2\n4: nop", "",
      {"r0": 1}, {"r1": 2}),
+    # PC as Rn of TBB / TBH is the instruction + 4, not word-aligned: a table instruction at an address of 2 mod 4
+    # (the nop puts it at 0x102) read its table 2 bytes early before the fix (found on the Blue Pill, spec §11)
+    ("tbb at 2 mod 4 reads the table right after it", "cortex-m3",
+     "nop\n tbb [pc, r0]\n1: .byte (2f-1b)/2, (3f-1b)/2\n .align 1\n2: movs r1, #1\n b 4f\n3: movs r1, #2\n4: nop", "",
+     {"r0": 1}, {"r1": 2}),
+    ("tbh at 2 mod 4 reads the table right after it", "cortex-m3",
+     "nop\n tbh [pc, r0, lsl #1]\n1: .short (2f-1b)/2, (3f-1b)/2\n2: movs r1, #1\n b 4f\n3: movs r1, #2\n4: nop", "",
+     {"r0": 1}, {"r1": 2}),
     ("ldrex / strex: the second strex fails", "cortex-m3",
      "ldr r4, =0x20000300\n ldrex r0, [r4]\n adds r0, #1\n strex r1, r0, [r4]\n strex r2, r0, [r4]\n ldr r3, [r4]",
      "", {}, {"r1": 0, "r2": 1, "r3": 1}),

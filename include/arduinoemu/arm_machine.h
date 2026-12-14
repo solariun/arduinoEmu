@@ -62,6 +62,7 @@ public:
     void step() override;
     void run_until(uint64_t target) override;
     void halt() override { paused = true; cpu.break_hit = true; }   // break_hit ends the core's run loop
+    void sync(uint64_t now) override { cycles = now; }               // Machine::cycles current inside a run
     uint32_t pc_addr() const override { return cpu.r[15]; }
     uint32_t sp_addr() const override { return cpu.r[13]; }
     bool is_sleeping() const override { return cpu.sleeping; }

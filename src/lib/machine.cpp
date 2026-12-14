@@ -14,6 +14,7 @@ namespace arduinoemu {
 
 static const uint32_t ELF_MACHINE_ARM = 40;
 static const uint32_t DUE_FLASH = 0x80000, DUE_FLASH_END = 0x100000;
+static const uint32_t STM32_FLASH = 0x08000000, STM32_FLASH_END = 0x08100000;   // the STM32 flash alias (S4)
 static const uint32_t PLOG_BIG = 1u << 17, PLOG_SMALL = 1u << 15; // pin-log entries: 70-pin boards get fewer
 static const int PLOG_SMALL_PINS = 40;
 
@@ -28,6 +29,8 @@ const BoardInfo BOARDS[NUM_BOARDS] = {
      0x20000000, 0x20008000, 0, 27, PIN_NAME_ZERO, "AB", 14, 6, 3.3, 16 + 28, IRQ_NAMES_ZERO},
     {BOARD_DUE, ARCH_ARM, "Arduino Due", "ATSAM3X8E", "due sam3x8e atsam3x8e", 84e6, 0x80000, 524288, 0,
      0x20070000, 0x20088000, 0, 70, PIN_NAME_DUE, "ABCD", 54, 12, 3.3, 16 + 45, IRQ_NAMES_DUE},
+    {BOARD_BLUEPILL, ARCH_ARM, "Blue Pill", "STM32F103C8", "bluepill stm32f103 stm32f103c8", 72e6, 0x08000000, 65536, 0,
+     0x20000000, 0x20005000, 0, 35, PIN_NAME_BLUEPILL, "ABC", 20, 10, 3.3, 16 + 43, IRQ_NAMES_BLUEPILL},
 };
 
 int find_board(const std::string &name) {
@@ -53,7 +56,8 @@ static bool slurp(const std::string &path, std::vector<uint8_t> &buf, std::strin
     return true;
 }
 
-// AVR: the e_flags machine (avr5 Nano, avr6 Mega, avr25 ATtiny2313). ARM: a load at 0x80000 is the Due.
+// AVR: the e_flags machine (avr5 Nano, avr6 Mega, avr25 ATtiny2313). ARM: a load at 0x80000 is the Due, at
+// 0x08000000 the Blue Pill, else the Zero.
 int elf_board(const std::string &path) {
     std::vector<uint8_t> b;
     std::string err;
@@ -67,6 +71,7 @@ int elf_board(const std::string &path) {
             if (le32(&b[ph]) != 1 || !le32(&b[ph + 16])) continue;
             uint32_t pa = le32(&b[ph + 12]);
             if (pa >= DUE_FLASH && pa < DUE_FLASH_END) return BOARD_DUE;
+            if (pa >= STM32_FLASH && pa < STM32_FLASH_END) return BOARD_BLUEPILL;
         }
         return BOARD_ZERO;
     }
@@ -278,7 +283,7 @@ Pulses Machine::pulses(int i, uint64_t ta, uint64_t tb) const {
 std::unique_ptr<Machine> create_machine(Board b, const Options &o) {
     switch (BOARDS[b].arch) {
     case ARCH_AVR: return make_avr(b, o);
-    default: return b == BOARD_ZERO ? make_samd21(o) : make_sam3x(o);
+    default: return b == BOARD_ZERO ? make_samd21(o) : b == BOARD_BLUEPILL ? make_stm32f1(o) : make_sam3x(o);
     }
 }
 

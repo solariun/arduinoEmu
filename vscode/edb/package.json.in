@@ -1,7 +1,7 @@
 {
   "name": "edb",
   "displayName": "edb - arduinoEmu debugger",
-  "description": "Debug Arduino Nano, Mega 2560, ATtiny2313, Zero and Due firmware on the arduinoEmu emulator: no board, no gdb.",
+  "description": "Debug Arduino Nano, Mega 2560, ATtiny2313, Zero, Due and Blue Pill (STM32F103C8) firmware on the arduinoEmu emulator: no board, no gdb.",
   "version": "1.0.0",
   "publisher": "arduinoemu",
   "license": "MIT",
@@ -29,7 +29,7 @@
             "required": ["program"],
             "properties": {
               "program": { "type": "string", "description": "The firmware: .elf (symbols, source lines, variables), .hex or .bin.", "default": "${workspaceFolder}/build/sketch.ino.elf" },
-              "board": { "type": "string", "enum": ["nano", "mega", "attiny2313", "zero", "due"], "description": "The board. Omit it: an .elf names its own board." },
+              "board": { "type": "string", "enum": ["nano", "mega", "attiny2313", "zero", "due", "bluepill"], "description": "The board. Omit it: an .elf names its own board." },
               "speed": { "type": "number", "description": "x real time (1 = real time, 0 = as fast as possible).", "default": 1 },
               "stopOnEntry": { "type": "boolean", "description": "Stop at the reset vector.", "default": false },
               "runToEntryPoint": { "type": "string", "description": "Run to this function and stop (for example main, setup or loop).", "default": "setup" },
@@ -45,7 +45,8 @@
           { "label": "edb: Arduino Mega 2560", "body": { "type": "edb", "request": "launch", "name": "edb: Mega", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "mega", "runToEntryPoint": "setup" } },
           { "label": "edb: ATtiny2313", "body": { "type": "edb", "request": "launch", "name": "edb: ATtiny2313", "program": "^\"\\${workspaceFolder}/build/main.elf\"", "board": "attiny2313", "runToEntryPoint": "main" } },
           { "label": "edb: Arduino Zero", "body": { "type": "edb", "request": "launch", "name": "edb: Zero", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "zero", "runToEntryPoint": "setup" } },
-          { "label": "edb: Arduino Due", "body": { "type": "edb", "request": "launch", "name": "edb: Due", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "due", "runToEntryPoint": "setup" } }
+          { "label": "edb: Arduino Due", "body": { "type": "edb", "request": "launch", "name": "edb: Due", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "due", "runToEntryPoint": "setup" } },
+          { "label": "edb: Blue Pill (STM32F103C8)", "body": { "type": "edb", "request": "launch", "name": "edb: Blue Pill", "program": "^\"\\${workspaceFolder}/build/sketch.ino.elf\"", "board": "bluepill", "runToEntryPoint": "setup" } }
         ]
       }
     ]

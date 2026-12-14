@@ -53,6 +53,14 @@
       "runToEntryPoint": "setup"
     },
     {
+      "name": "edb: Blue Pill (bluepill)",
+      "type": "edb",
+      "request": "launch",
+      "program": "${workspaceFolder}/bluepill/bluepill.elf",
+      "board": "bluepill",
+      "runToEntryPoint": "setup"
+    },
+    {
       "name": "edb: Blink, stop at reset, 1/10 speed",
       "type": "edb",
       "request": "launch",
@@ -91,6 +99,22 @@
       "filterStderr": true,
       "stopAtConnect": true,
       "setupCommands": [{ "text": "directory ${workspaceFolder}/due" }]
+    },
+    {
+      "name": "gdb: Blue Pill (arm-none-eabi-gdb + edb --gdb)",
+      "type": "cppdbg",
+      "request": "launch",
+      "program": "${workspaceFolder}/bluepill/bluepill.elf",
+      "cwd": "${workspaceFolder}/bluepill",
+      "MIMode": "gdb",
+      "miDebuggerPath": "arm-none-eabi-gdb",
+      "miDebuggerServerAddress": "localhost:3333",
+      "debugServerPath": "${workspaceFolder}/../edb",
+      "debugServerArgs": "--gdb 3333 --board bluepill \"${workspaceFolder}/bluepill/bluepill.elf\"",
+      "serverStarted": "waiting for gdb on",
+      "filterStderr": true,
+      "stopAtConnect": true,
+      "setupCommands": [{ "text": "directory ${workspaceFolder}/bluepill" }]
     },
     {
       "name": "gdb: Nano (avr-gdb + edb --gdb)",
@@ -157,6 +181,15 @@
       "processCreateCommands": ["gdb-remote localhost:3333"],
       "sourceMap": { "/Users/gustavocampos/develop/nanoemu/examples/due": "${workspaceFolder}/due" },
       "preLaunchTask": "edb --gdb: due"
+    },
+    {
+      "name": "lldb: Blue Pill (lldb + edb --gdb)",
+      "type": "lldb",
+      "request": "custom",
+      "targetCreateCommands": ["target create ${workspaceFolder}/bluepill/bluepill.elf"],
+      "processCreateCommands": ["gdb-remote localhost:3333"],
+      "sourceMap": { "/Users/gustavocampos/develop/arduinoEmu/examples/bluepill": "${workspaceFolder}/bluepill" },
+      "preLaunchTask": "edb --gdb: bluepill"
     }
   ]
 }

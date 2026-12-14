@@ -1,8 +1,9 @@
 #!/bin/sh
 # Optional helper: compile the example sketches (mega/ for the Arduino Mega 2560, zero/ for the Arduino Zero,
-# due/ for the Arduino Due, the rest for the Nano) with arduino-cli (Arduino manages its own toolchain) and drop
+# due/ for the Arduino Due, bluepill/ for the Blue Pill (STM32F103C8), the rest for the Nano) with arduino-cli (Arduino manages its own toolchain) and drop
 # .hex/.elf/.bin next to each sketch. arduinoEmu itself does not need any of this.
-# Requires: arduino-cli + `arduino-cli core install arduino:avr` (arduino:samd and arduino:sam for zero/ and due/;
+# Requires: arduino-cli + `arduino-cli core install arduino:avr` (arduino:samd and arduino:sam for zero/ and due/,
+# STMicroelectronics:stm32 for bluepill/, see atomicx2's config.sh;
 # a sketch whose core is not installed is skipped).
 set -e
 cd "$(dirname "$0")"
@@ -25,6 +26,7 @@ for s in */; do
     mega) fqbn=arduino:avr:mega:cpu=atmega2560 ;;
     zero) fqbn=arduino:samd:arduino_zero_native; flags="" ;;
     due)  fqbn=arduino:sam:arduino_due_x; flags="" ;;
+    bluepill) fqbn=STMicroelectronics:stm32:GenF1:pnum=BLUEPILL_F103C8,dbg=enable_sym; flags="" ;;   # -g: STM32duino adds it only from its menu (S9)
   esac
   core=${fqbn%%:*}:$(echo "$fqbn" | cut -d: -f2)
   if ! echo "$cores" | grep -q "^$core "; then
